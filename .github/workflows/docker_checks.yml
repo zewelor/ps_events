@@ -93,7 +93,7 @@ jobs:
           config: .hadolint.yaml
 
       - name: Run droast (Dockerfile linter)
-        uses: immanuwell/dockerfile-roast@1.7.0
+        uses: immanuwell/dockerfile-roast@1.8.0
 
   tests:
     needs: changes
