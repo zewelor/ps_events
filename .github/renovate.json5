@@ -2,6 +2,7 @@
   extends: [
     'config:recommended',
     ':dependencyDashboard',
+    'github>zewelor/renovate-config//presets/github-actions',
     'github>zewelor/renovate-config//presets/ruby-images',
   ],
   timezone: 'Europe/Warsaw',
@@ -100,9 +101,15 @@
       ],
     },
     {
-      description: 'Review updates to workflow action SHAs and action image digests',
+      description: 'Have Renovate enforce CI before merging action updates because main has no required checks',
       matchManagers: ['github-actions'],
-      matchDepTypes: ['action', 'docker'],
+      matchDepTypes: ['action'],
+      platformAutomerge: false,
+    },
+    {
+      description: 'Review updates to action image digests',
+      matchManagers: ['github-actions'],
+      matchDepTypes: ['docker'],
       automerge: false,
     },
     {
