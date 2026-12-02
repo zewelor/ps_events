@@ -1,4 +1,6 @@
 require "digest"
+require "uri"
+require_relative "ocr/places"
 require_relative "sheet_investigator"
 
 # One live snapshot per ingestion request, updated only after confirmed appends.
@@ -6,7 +8,15 @@ class EventDuplicateCheck
   Unavailable = Class.new(StandardError)
   FIELD_COLUMNS = SheetInvestigator::SCHEMA_KEY_BY_COLUMN.invert.freeze
   REQUIRED_COLUMNS = [*FIELD_COLUMNS.values, "added_at", "submitted_by", "image"].freeze
-  ANCILLARY_FIELDS = %i[contact_email contact_tel event_link1 event_link2 event_link3 event_link4].freeze
+  LINK_FIELDS = %i[event_link1 event_link2 event_link3 event_link4].freeze
+  ANCILLARY_FIELDS = [:contact_email, :contact_tel, *LINK_FIELDS].freeze
+
+  # These four venues are separate sites. Other catalogue entries can name a room,
+  # its building or the surrounding square and cannot establish separation.
+  SEPARATE_VENUES = [
+    "Auditório da Câmara Municipal", "Biblioteca Municipal do Porto Santo",
+    "Hotel The Navigator Colombus", "Porto Santo Golfe"
+  ].freeze
 
   attr_reader :headers
 
@@ -30,13 +40,21 @@ class EventDuplicateCheck
     equivalent = @records.find { |record| covered?(incoming, record[:canonical]) }
     return {status: "skipped", existing_row: equivalent[:reference]} if equivalent
 
+    incoming_place = known_place(incoming)
     candidates = @records.filter_map do |record|
       stored = record[:canonical]
       same_day = incoming[:start_date] == stored[:start_date]
       overlapping = incoming[:start_date] <= stored[:end_date] && stored[:start_date] <= incoming[:end_date]
-      same_place = !incoming[:location].empty? && incoming[:location] == stored[:location]
-      candidate = same_day || (overlapping && same_place)
+      next unless same_day || overlapping
+
+      stored_place = known_place(stored)
+      candidate = if same_day
+        !distinct_same_day?(incoming, stored, incoming_place, stored_place)
+      else
+        same_known_value?(incoming, stored, :location) || (incoming_place && incoming_place == stored_place)
+      end
       next unless candidate
+      next if !same_day && distinct_crossing?(incoming, stored)
 
       fingerprint = Digest::SHA256.hexdigest(JSON.generate([incoming, stored, record[:reference]]))
       next if distinct_from.include?(fingerprint)
@@ -57,11 +75,107 @@ class EventDuplicateCheck
 
   private
 
+  def known_place(event)
+    Ocr::Places.alias_map_folded[Ocr::Places.folded_key(event[:location])]
+  end
+
+  def distinct_same_day?(incoming, stored, incoming_place, stored_place)
+    return false unless incoming_place != stored_place && [incoming_place, stored_place].all? { |place| SEPARATE_VENUES.include?(place) }
+    return false if stored[:category].empty? || Ocr::Places.folded_key(incoming[:category]) == Ocr::Places.folded_key(stored[:category])
+    organizer = Ocr::Places.folded_key(incoming[:organizer])
+    return false if same_known_value?(incoming, stored, :organizer) || (!organizer.empty? && organizer == Ocr::Places.folded_key(stored[:organizer]))
+
+    !shared_details?(incoming, stored) && distinct_titles?(incoming, stored)
+  end
+
+  def distinct_crossing?(incoming, stored)
+    earlier, later = [incoming, stored].sort_by { |event| event[:start_date] }
+    return false unless earlier[:start_date] < later[:start_date] &&
+      later[:start_date] < earlier[:end_date] && earlier[:end_date] < later[:end_date]
+
+    distinct_organizers?(incoming, stored) &&
+      !shared_details?(incoming, stored, crossing: true) && distinct_titles?(incoming, stored, crossing: true)
+  end
+
+  def distinct_organizers?(incoming, stored)
+    organizer, stored_organizer = [incoming, stored].map { |event| Ocr::Places.folded_key(event[:organizer]) }
+    return false if [organizer, stored_organizer].any? { |name| Ocr::Places::PLACEHOLDERS.include?(name) }
+    return false if organizer.include?(stored_organizer) || stored_organizer.include?(organizer)
+
+    words, stored_words = [organizer, stored_organizer].map { |name| name.scan(/\b[a-z]{4,}\b/) }
+    words.any? && stored_words.any? && (words & stored_words).empty?
+  end
+
+  def shared_details?(incoming, stored, crossing: false)
+    return true if %i[description start_time contact_email].any? { |field| same_known_value?(incoming, stored, field) }
+
+    phone = review_phone(incoming[:contact_tel])
+    return true if !phone.empty? && phone == review_phone(stored[:contact_tel])
+    return true if (review_links(incoming) & review_links(stored)).any?
+
+    description, stored_description = [incoming, stored].map { |event| review_description(event[:description]) }
+    return false if description.empty? || stored_description.empty?
+    return description == stored_description unless crossing
+
+    text = " #{description.join(" ")} "
+    stored_text = " #{stored_description.join(" ")} "
+    text.include?(stored_text) || stored_text.include?(text)
+  end
+
+  def distinct_titles?(incoming, stored, crossing: false)
+    # Shared title words can identify a correction; a programme may name its item only in the description.
+    title = Ocr::Places.folded_key(incoming[:name])
+    stored_title = Ocr::Places.folded_key(stored[:name])
+    return false if title.empty? || stored_title.empty? || title == stored_title
+    return false if Ocr::Places.folded_key(stored[:description]).include?(title) ||
+      Ocr::Places.folded_key(incoming[:description]).include?(stored_title)
+
+    if crossing
+      return false if title == "exposicao" || stored_title == "exposicao"
+      if title.start_with?("exposicao ") && stored_title.start_with?("exposicao ")
+        title = title.delete_prefix("exposicao ")
+        stored_title = stored_title.delete_prefix("exposicao ")
+      end
+      return (title.split & stored_title.split).empty?
+    end
+
+    (title.split & stored_title.split).none? { |word| word.size >= 4 }
+  end
+
+  def review_links(event)
+    event.values_at(*LINK_FIELDS).reject(&:empty?).map { |link| review_url(link) }
+  end
+
+  def review_url(link)
+    URI.parse(link).normalize.to_s
+  rescue URI::Error
+    link # Older rows and the input schema can contain non-URI text.
+  end
+
+  def review_description(value)
+    value.split(%r{(https?://\S+)}i).map.with_index do |part, index|
+      index.odd? ? review_url(part) : part.unicode_normalize(:nfd).gsub(/\p{Mn}/, "").scan(/[[:alnum:]]+/).join(" ")
+    end.reject(&:empty?)
+  end
+
+  # Local Portuguese numbers may be printed with either international prefix.
+  def review_phone(value)
+    value.delete(" ()-").sub(/\A00/, "+").sub(/\A\+351(?=\d{9}\z)/, "")
+  end
+
+  def same_known_value?(incoming, stored, field)
+    !incoming[field].empty? && incoming[field] == stored[field]
+  end
+
+  def same_name?(incoming, stored)
+    incoming.gsub(/(?<=\d)\.(?=[ºª])/, "") == stored.gsub(/(?<=\d)\.(?=[ºª])/, "")
+  end
+
   def covered?(incoming, stored)
     incoming.all? do |field, value|
       value == stored[field] ||
         (ANCILLARY_FIELDS.include?(field) && value.empty?) ||
-        (field == :name && value.gsub(/(?<=\d)\.(?=[ºª])/, "") == stored[field].gsub(/(?<=\d)\.(?=[ºª])/, ""))
+        (field == :name && same_name?(value, stored[field]))
     end
   end
 

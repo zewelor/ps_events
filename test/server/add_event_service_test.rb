@@ -139,6 +139,195 @@ class AddEventServiceTest < Minitest::Test
     assert_equal 1, @sheets.rows.size
   end
 
+  def test_documentary_with_reworded_title_and_venue_still_reaches_review
+    documentary = @event.merge(name: "História Florestal do Porto Santo", start_date: "21/11/2026", end_date: "",
+      end_time: "", location: "Centro Cultural e de Congressos", description: "Documentário de Francisco Manso no Centro Cultural.",
+      category: "Comunidade & Cultura", organizer: "Reserva da Biosfera da Ilha do Porto Santo")
+    save(documentary)
+
+    result = save(documentary.except(:organizer).merge(name: "Apresentação do documentário História Florestal do Porto Santo",
+      location: "Auditório do CCC", description: "Apresentação do documentário produzido por Francisco Manso, às 18:00.", category: "Arte"))
+
+    assert_equal "conflict", result[:status]
+    assert_equal "Events!A2:S2", result[:candidates].first[:reference]
+    assert_equal 1, @sheets.rows.size
+  end
+
+  def test_programme_and_single_occurrence_with_missing_organizer_still_reach_review
+    arraial = @event.merge(name: "Arraial do Santíssimo Sacramento", start_date: "5/9/2026", end_date: "", start_time: "18:45",
+      end_time: "", location: "Salão Paroquial / Igreja de Nossa Senhora da Piedade", description: "Arruada, missa vespertina e folclore.",
+      category: "Comunidade & Cultura", organizer: "Confraria do Santíssimo Sacramento")
+    save(arraial)
+
+    result = save(arraial.except(:organizer).merge(name: "Festa do Santíssimo Sacramento", start_time: "18:00", end_date: "6/9/2026",
+      location: "Igreja de Nossa Senhora da Piedade", description: "Festa religiosa nos dias 5 e 6, a partir das 18:00."))
+
+    assert_equal "conflict", result[:status]
+    assert_equal "Events!A2:S2", result[:candidates].first[:reference]
+    assert_equal 1, @sheets.rows.size
+  end
+
+  def test_opening_concert_in_vila_baleira_reaches_review_against_the_festival
+    festival = {name: "Festival Colombo 2026", start_date: "17/9/2026", end_date: "20/9/2026",
+                location: "Vila Baleira, Porto Santo", category: "Comunidade & Cultura", description: "Festival histórico com concertos."}
+    save(festival)
+    result = save(festival.merge(name: "Festival Colombo 2026 — Concerto de Abertura", end_date: "", start_time: "21:30",
+      location: "Largo das Palmeiras", category: "Música", description: "Concerto de abertura."))
+
+    assert_equal "conflict", result[:status]
+    assert_equal ["Events!A2:S2"], result[:candidates].map { |candidate| candidate[:reference] }
+    assert_equal 1, @sheets.rows.size
+  end
+
+  def test_citywide_festival_does_not_match_an_unrelated_hotel_event_the_next_day
+    save(@event.merge(name: "Festival Colombo 2026", start_date: "17/9/2026", end_date: "20/9/2026",
+      location: "Vila Baleira, Porto Santo"))
+    lunch = save(@event.merge(name: "Almoço no hotel", start_date: "18/9/2026", end_date: "", location: "Hotel Vila Baleira"))
+
+    assert_equal "added", lunch[:status]
+    assert_equal 2, @sheets.rows.size
+  end
+
+  def test_second_day_at_a_known_alias_reaches_review
+    festival = {name: "Festival Gastronómico do Porto Santo", start_date: "3/12/2026", end_date: "6/12/2026",
+                location: "The Navigator Columbus", category: "Comida", description: "Show cooking ao vivo."}
+    save(festival)
+    result = save(festival.merge(name: "Show Cooking Dia 2", start_date: "4/12/2026", end_date: "",
+      location: "Hotel The Navigator Colombus"))
+
+    assert_equal "conflict", result[:status]
+    assert_equal ["Events!A2:S2"], result[:candidates].map { |candidate| candidate[:reference] }
+    assert_equal 1, @sheets.rows.size
+  end
+
+  def test_independent_exhibitions_with_crossing_dates_can_share_a_venue
+    crossing_exhibitions.permutation.each do |stored, incoming|
+      setup
+      @sheets.approved_rows << @sheets.headers.map { |header| stored[EventDuplicateCheck::FIELD_COLUMNS.key(header)].to_s }
+
+      assert_equal "added", save(incoming)[:status]
+      assert_equal [incoming[:name]], @sheets.rows.map { |row| row.fetch(@sheets.headers.index("name")) }
+    end
+  end
+
+  def test_containment_and_possible_corrections_at_the_same_venue_still_reach_review
+    exhibition, nativity = crossing_exhibitions
+    save(exhibition)
+    [
+      nativity.merge(end_date: "30/12/2026"),
+      nativity.merge(start_date: "31/12/2026"),
+      nativity.except(:organizer),
+      nativity.merge(organizer: "Desconhecido"),
+      nativity.merge(organizer: "Direção Regional dos Arquivos"),
+      nativity.merge(name: "Mostra de imagens e memória do Porto Santo"),
+      nativity.merge(description: "Novas datas para a #{exhibition[:name]}.")
+    ].each do |incoming|
+      result = save(incoming)
+
+      assert_equal "conflict", result[:status], incoming.inspect
+      assert_equal ["Events!A2:S2"], result[:candidates].map { |candidate| candidate[:reference] }
+    end
+    assert_equal 1, @sheets.rows.size
+  end
+
+  def test_short_shared_title_words_still_reach_review_for_crossing_exhibitions
+    exhibition, nativity = crossing_exhibitions
+    save(exhibition.merge(name: "Exposição de Luz"))
+
+    result = save(nativity.merge(name: "Exposição Luz"))
+
+    assert_equal "conflict", result[:status]
+    assert_equal ["Events!A2:S2"], result[:candidates].map { |candidate| candidate[:reference] }
+    assert_equal 1, @sheets.rows.size
+  end
+
+  def test_crossing_exhibitions_still_reach_review_with_weak_organizer_or_reused_description
+    exhibition, nativity = crossing_exhibitions
+    prose = "Trabalhos de artistas locais, com visitas guiadas."
+    results = [
+      [exhibition, nativity.merge(organizer: "N/D")],
+      [exhibition.merge(organizer: "Câmara Municipal do Porto Santo"), nativity],
+      [exhibition.merge(description: prose), nativity.merge(description: "Novas datas — Trabalhos de artistas locais com visitas guiadas!")]
+    ].map do |stored, incoming|
+      setup
+      save(stored)
+      save(incoming)
+    end
+
+    assert_equal %w[conflict conflict conflict], results.map { |result| result[:status] }
+    results.each { |result| assert_equal ["Events!A2:S2"], result[:candidates].map { |candidate| candidate[:reference] } }
+    assert_equal 1, @sheets.rows.size
+  end
+
+  def test_crossing_description_comparison_preserves_distinct_url_paths
+    exhibition, nativity = crossing_exhibitions
+    save(exhibition.merge(description: "Consulte https://example.org/Agenda"))
+
+    result = save(nativity.merge(description: "Novas datas. Consulte https://EXAMPLE.org/agenda"))
+
+    assert_equal "added", result[:status]
+    assert_equal 2, @sheets.rows.size
+  end
+
+  def crossing_exhibitions
+    [
+      {
+        name: "Exposição Imagens e Memória do Concelho do Porto Santo",
+        start_date: "1/10/2026", end_date: "31/12/2026",
+        location: "Hall de entrada da Câmara Municipal do Porto Santo",
+        description: "Exposição Imagens e Memória do Concelho do Porto Santo, a decorrer até 31 de dezembro de 2026, no hall de entrada da Câmara Municipal do Porto Santo.",
+        category: "Arte", organizer: "Direção Regional dos Arquivos, das Bibliotecas e do Livro", price_type: "Gratuito"
+      },
+      {
+        name: "Exposição «Presépios da Nossa Reserva da Biosfera»",
+        start_date: "14/12/2026", end_date: "15/1/2027", location: "Hall de entrada da Câmara Municipal",
+        description: "Exposição dos trabalhos do concurso. A abertura e a entrega dos prémios estão previstas para 14 de dezembro.",
+        category: "Arte", organizer: "Município do Porto Santo", price_type: "Desconhecido",
+        contact_email: "reservabiosfera@cm-portosanto.pt", event_link1: "https://www.cm-portosanto.pt"
+      }
+    ]
+  end
+
+  def test_distinct_venues_and_titles_still_reach_review_with_shared_evidence
+    club = {name: "Clube de leitura", start_date: "03/12/2026", location: "Biblioteca Municipal",
+            category: "Aprendizagem & Workshops", description: "Leitura e conversa."}
+    tournament = {name: "Torneio Vila Baleira", start_date: "03/12/2026", location: "Porto Santo Golf",
+                  category: "Desporto", description: "Torneio de golfe."}
+    link = "https://example.org/programa"
+    [
+      [club.merge(event_link1: link), tournament.merge(event_link2: "https://EXAMPLE.org/programa")],
+      [club.merge(description: "Leitura e conversa, seguida de debate."), tournament.merge(description: "Leitura e conversa — seguida de debate.")],
+      [club.merge(organizer: "Câmara Municipal (Porto Santo)"), tournament.merge(organizer: "Camara Municipal — Porto Santo")],
+      [club.merge(contact_tel: "+351 291 985 289"), tournament.merge(contact_tel: "291-985-289")],
+      [club.merge(description: "Inclui o Torneio Vila Baleira no dia 3."), tournament],
+      [club.merge(category: "Musica"), tournament.merge(category: "Música")],
+      [club.merge(name: "DJ 7"), tournament.merge(name: "DJ 7")],
+      [club, tournament]
+    ].each do |stored, incoming|
+      @sheets.approved_rows.replace([@sheets.headers.map { |header| stored[EventDuplicateCheck::FIELD_COLUMNS.key(header)].to_s }])
+      @service = AddEventService.new(google_sheets: @sheets, spreadsheet_id: "test-sheet", events_range: "Events!A:S")
+      result = save(incoming)
+      if stored == club && incoming == tournament
+        assert_equal "added", result[:status]
+      else
+        assert_equal "conflict", result[:status], stored.inspect
+        assert_equal ["Approved!A2:S2"], result[:candidates].map { |candidate| candidate[:reference] }
+        assert_empty @sheets.rows
+      end
+    end
+  end
+
+  def test_different_url_paths_do_not_link_otherwise_distinct_events
+    club = @event.merge(name: "Clube de leitura", location: "Biblioteca Municipal", start_time: "", end_time: "",
+      organizer: "", description: "Programa em https://example.org/Agenda", event_link1: "https://example.org/Agenda")
+    save(club)
+    result = save(club.merge(name: "Torneio de golfe", location: "Porto Santo Golf", category: "Desporto",
+      description: "Programa em https://example.org/agenda", event_link1: "https://example.org/agenda"))
+
+    assert_equal "added", result[:status]
+    assert_equal 2, @sheets.rows.size
+  end
+
   def test_other_dates_remain_separate_and_in_request_replays_are_skipped
     results = [@event, @event.merge(start_date: "10/10/2026", end_date: "10/10/2026"), @event].map { |event| save(event) }
 

@@ -99,6 +99,48 @@ class SharedFlyerReviewTest < Minitest::Test
       distinct_from: JSON.generate(conflict.fetch("candidates").map { |candidate| candidate.fetch("fingerprint") }))
   end
 
+  def test_book_launch_is_saved_even_when_a_food_festival_starts_that_day
+    seed_existing(name: "Festival Gastronómico do Porto Santo", start_date: "3/12/2026", end_date: "6/12/2026",
+      location: "The Navigator Columbus", description: "Show cooking ao vivo com pratos típicos.",
+      category: "Comida", organizer: "The Navigator Columbus", price_type: "Pago")
+    launch = {
+      name: "Lançamento do livro infantil «O Sussurro da Ilha Dourada»", start_date: "03/12/2026", start_time: "16:00",
+      location: "Auditório da Câmara Municipal", description: "Apresentação do livro de Ana Sofia Cruz. Sessão aberta à comunidade.",
+      category: "Comunidade & Cultura", price_type: "Desconhecido"
+    }
+
+    body = submit_ocr([launch], use_image: false)
+
+    assert_equal 200, last_response.status
+    assert_equal({"added" => 1, "skipped" => 0, "conflicted" => 0}, body.fetch("counts"))
+    assert_equal "skipped", submit_event(launch).fetch("outcome")
+    correction = submit_event(launch.merge(name: launch[:name].tr("«»", '"'), start_time: "16:30",
+      location: "Biblioteca Municipal", category: "Arte", description: "Novo horário às 16:30 na Biblioteca Municipal."))
+    assert_equal 409, last_response.status
+    candidates = correction.fetch("results").first.fetch("candidates")
+    assert_equal ["Events!A2:S2"], candidates.map { |candidate| candidate.fetch("reference") }
+    assert_equal ["name", "start_time", "location", "description", "category"], candidates.first.fetch("differences")
+
+    paraphrase = launch.merge(name: "Apresentação de «O Sussurro da Ilha Dourada»", location: "Auditório Municipal do Porto Santo",
+      description: "Ana Sofia Cruz apresenta o seu livro para crianças.")
+    result = submit_event(paraphrase)
+    assert_equal 409, last_response.status
+    assert_includes result.fetch("results").first.fetch("candidates").map { |candidate| candidate.fetch("reference") }, "Events!A2:S2"
+    assert_equal 1, app.settings.google_sheets.rows.size
+  end
+
+  def test_malformed_historical_link_does_not_block_an_unrelated_submission
+    seed_existing(event.merge(name: "Clube de leitura", location: "Biblioteca Municipal", category: "Arte",
+      description: "Leitura e conversa.", organizer: "", event_link1: "mailto:informacoes"))
+    tournament = event.merge(name: "Torneio de golfe", location: "Porto Santo Golf", category: "Desporto")
+
+    body = submit_event(tournament)
+
+    assert_equal 200, last_response.status
+    assert_equal "added", body.fetch("outcome")
+    assert_equal 1, app.settings.google_sheets.rows.size
+  end
+
   def test_all_conflict_batch_resolutions_share_one_conversion_and_publication
     seed_existing(event("21", "Registo A"))
     seed_existing(event("22", "Registo B"))

@@ -145,10 +145,17 @@ no automatic correction or merge of an existing row.
 Potential matches return HTTP 409 and `status: "needs_review"`. Both endpoints
 return `counts: {added, skipped, conflicted}` and per-event `results`. Conflicts
 include the submitted `event`, candidate `event` data, `reference`, `differences`
-and a `fingerprint`. Same-start-date matches are deliberately conservative, as
-OCR can change both the title and venue wording. Overlapping events at the same
-venue also reach review, including tournaments inside an older aggregate entry.
-These are candidates, not proof of duplication.
+and a `fingerprint`. Same-day submissions normally reach review. Automatic admission requires
+two separate sites from a short list (town hall auditorium, municipal library,
+Navigator hotel and golf course), different categories, and no matching signal
+in the titles, descriptions, organizer, start time, contacts or links. Other
+catalogue entries can describe overlapping places such as a room and its building.
+For different start dates, overlapping events at the same venue (including its
+aliases) normally reach review. A separately named event can be added when
+the later event starts before the earlier event’s last day and ends after it,
+both organizers are identified and distinct, and the details give no indication
+of a correction. A session
+entirely within a programme still reaches review.
 
 The form preserves its data, shows the submitted and stored values for every
 differing field, and offers **Não guardar esta submissão** (no changes saved) or

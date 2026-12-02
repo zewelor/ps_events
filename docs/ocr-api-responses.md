@@ -43,6 +43,18 @@ i `conflicted`.
 | `failed` | Operacja zakończyła się błędem. Arkusz może już zawierać wiersz, np. po utracie odpowiedzi na zapis. |
 | `not_attempted` | Pozycja następuje po błędzie i nie została wysłana do zapisu. |
 
+Przy wspólnej dacie rozpoczęcia wpisy zwykle trafiają do weryfikacji.
+Automatyczny zapis wymaga dwóch odrębnych miejsc z listy (audytorium urzędu,
+biblioteka miejska, hotel Navigator i pole golfowe), różnych kategorii i braku
+wspólnych sygnałów w tytułach, opisach, danych organizatora, godzinie
+rozpoczęcia, kontaktach i linkach. Przy różnych datach rozpoczęcia wydarzenia
+w tym samym miejscu (także pod znanym aliasem) zwykle trafiają do weryfikacji,
+jeśli ich terminy się pokrywają. Osobno nazwane wydarzenia mogą zostać zapisane,
+gdy późniejsze wydarzenie zaczyna się przed ostatnim dniem wcześniejszego
+i kończy po nim, oba mają wskazanych różnych organizatorów, a pozostałe dane
+nie sugerują korekty. Pozycja, która
+w całości mieści się w terminie programu, nadal trafia do weryfikacji.
+
 `review_items` zawiera pozycje wymagające korekty OCR i pojawia się tylko
 wtedy, gdy są takie pozycje. Każda ma `reason`, opcjonalną treść `message`
 oraz `candidate` z odczytanymi danymi lub `null`, gdy brakuje kandydata.
