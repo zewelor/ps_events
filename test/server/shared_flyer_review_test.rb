@@ -12,7 +12,8 @@ class SharedFlyerReviewTest < Minitest::Test
   include Rack::Test::Methods
 
   def app
-    Sinatra::Application
+    # Sinatra caches the Rack middleware for the environment used on the first request.
+    @app ||= Class.new(Sinatra::Application)
   end
 
   def stub_source_ocr(result, &block)
@@ -27,7 +28,6 @@ class SharedFlyerReviewTest < Minitest::Test
     @previous_env = ENV.to_h.slice("GH_TOKEN", "GH_REPO")
     ENV["GH_TOKEN"] = "fixture-token"
     ENV["GH_REPO"] = "fixture/images"
-    @original_settings = [app.settings.environment, app.settings.google_sheets, app.settings.events_range]
     app.set :environment, :production
     app.set :google_sheets, MemorySheets.new
     app.set :events_range, "Events!A:S"
@@ -49,9 +49,6 @@ class SharedFlyerReviewTest < Minitest::Test
   end
 
   def teardown
-    app.set :environment, @original_settings[0]
-    app.set :google_sheets, @original_settings[1]
-    app.set :events_range, @original_settings[2]
     header "Host", nil
     File.delete(@path) if File.exist?(@path)
     %w[GH_TOKEN GH_REPO].each { |key| @previous_env.key?(key) ? ENV[key] = @previous_env[key] : ENV.delete(key) }
