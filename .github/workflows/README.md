@@ -1,68 +1,45 @@
 # GitHub Actions Workflow Map
 
-This document tracks the trigger and dependency flow between the repository's GitHub Actions workflows.
-
-Update this chart whenever a workflow trigger, cross-workflow dependency, concurrency rule, or auto-commit path changes.
-
-Solid arrows mean "can trigger / leads to a new workflow or job path". Dotted arrows are informational links and do not trigger a new workflow.
+Update this diagram when a trigger, dependency, concurrency rule, or auto-commit path changes.
 
 ```mermaid
 flowchart TD
-    push_regen["push(main)<br/>regenerate_events.yml"] --> regenerate["regenerate_events.yml<br/>download CSV & prune images"]
-    schedule_regen["schedule / workflow_dispatch / repository_dispatch"] --> regenerate
+    regen_trigger["push to regeneration workflow on main<br/>schedule / repository_dispatch / manual on main"] --> regenerate["Regenerate events<br/>group: regenerate-events, cancels active run"]
+    regenerate --> regen_image["build local CI image"]
+    regen_image --> regen_validate["download and validate CSV<br/>prune images and validate Jekyll build"]
+    regen_validate --> regen_commit["auto-commit CSV and images<br/>with GITHUB_TOKEN"]
+    regen_commit --> regen_complete["workflow_run completed successfully"]
+    regen_commit -. no push workflow .-> token_note["GITHUB_TOKEN commit"]
 
-    regenerate --> regen_image["build local :ci image<br/>from checked-out dependencies"]
-    regen_image --> regen_validate["validate regenerated Jekyll build"]
-    regen_validate --> regen_commit["auto-commit CSV & assets<br/>via GITHUB_TOKEN"]
-    regen_validate --> regen_complete["workflow_run completed<br/>(success only)"]
-    regen_complete --> jekyll["jekyll_site.yml build job<br/>build and deploy site<br/>protected group: pages"]
+    site_push["push to site inputs on main"] --> select_push["select_push compares the pushed commits"]
+    select_push -. mixed push uses workflow_run .-> regen_complete
+    select_push -->|direct deploy eligible| jekyll["build and deploy to Cloudflare<br/>group: pages, keeps active run"]
+    regen_complete --> jekyll
+    schedule_site["schedule / manual on main"] --> jekyll
 
-    regen_commit -. no push-triggered workflows .-> token_note["GITHUB_TOKEN commits<br/>do not trigger push workflows"]
-    push_regen -. push deploy skipped;<br/>workflow_run is canonical .-> jekyll
+    frontend_change["push / PR touching frontend inputs<br/>or manual"] --> frontend_checks["Frontend Checks<br/>JS tests and Jekyll with Chromium"]
 
-    push_events["push(main)<br/>events.csv"] --> jekyll
-
-    push_site["push(main)<br/>events_listing/**, jekyll_site.yml,<br/>or lib/event_schema.json<br/>(unless regenerate_events.yml changed)"] --> jekyll
-    schedule_site["schedule / workflow_dispatch"] --> jekyll
-    jekyll --> site_image["build local :ci image<br/>before Jekyll build"]
-
-    frontend_change["push / pull_request<br/>site code, event schema, frontend tests,<br/>OCR test fixture or build inputs"] --> frontend_checks["frontend_checks.yml<br/>Node and Chromium tests"]
-    dispatch_frontend["workflow_dispatch"] --> frontend_checks
-    frontend_checks --> frontend_image["build local :ci image<br/>render Jekyll for Chromium"]
-
-    push_backend["push<br/>changes outside ignored event/site paths"] --> docker_checks
-    pr_backend["pull_request<br/>changes outside ignored event/site paths"] --> docker_checks
-    dispatch_backend["workflow_dispatch"] --> docker_checks
-
-    docker_checks -->|except Renovate bot PR events| docker_changes["changes job"]
-    docker_changes -->|non-documentation change or dispatch| docker_tests["tests job<br/>builds local :ci image"]
-    docker_changes -. documentation-only .-> docker_docs["tests and image publication skipped"]
-    docker_checks --> docker_lint["docker_lint job<br/>Docker files only"]
-    docker_tests --> docker_ci["publish_ci job<br/>verified main: push :ci<br/>protected group: ci-docker"]
-    docker_changes --> docker_ci
+    backend_change["push / PR touching backend inputs<br/>or manual"] --> docker_changes["Docker Checks: changes<br/>excludes eligible Renovate bot PR events"]
+    docker_changes -->|tests eligible| docker_tests["tests<br/>builds local CI image"]
+    docker_changes -->|Docker lint eligible| docker_lint["docker_lint"]
+    docker_tests --> docker_ci["publish_ci on current default branch<br/>push :ci under shared GHCR lock"]
     docker_lint --> docker_ci
-    docker_tests --> docker_smoke["production_smoke job<br/>live image CMD: Puma HTTP & shutdown"]
-    docker_changes --> docker_smoke
+    docker_tests --> docker_smoke["production_smoke<br/>Puma HTTP and graceful shutdown"]
     docker_lint --> docker_smoke
-    docker_ci --> docker_production["push_production job<br/>verified main: image and webhook<br/>protected group: production-docker"]
+    docker_ci --> docker_production["push_production on current default branch<br/>image and webhook under shared GHCR lock"]
     docker_smoke --> docker_production
-    docker_changes --> docker_production
-    docker_tests --> docker_production
-    docker_lint --> docker_production
 ```
 
-Design notes:
+## Site publication
 
-- `jekyll_site.yml` intentionally stays independent from `docker_checks.yml`; the site deploy should not wait on backend-oriented checks unless a concrete breakage proves that coupling is needed.
-- `frontend_checks.yml` runs Node tests and builds a local Jekyll site for the Chromium form test. Changes to the event schema and the test's OCR flyer fixture trigger the workflow. Changes limited to published flyer images skip it.
-- When the same push also triggers `regenerate_events.yml`, the push-triggered Jekyll deploy is skipped and the `workflow_run` path from `Regenerate events` becomes the canonical deploy path.
-- Changes limited to root `AGENTS.md`, `README*`, or files under `docs/` reach the `changes` job and skip Docker tests and image publication. Markdown elsewhere, including workflow, site, and runtime paths, still runs tests.
-- Renovate bot pull request events from same-repository `renovate/` branches skip Docker Checks jobs when the triggering actor is also Renovate. Human-triggered events and fork pull requests still run. Push checks compare the latest push, while pull request checks compare all branch changes against the base; skipping the bot pull request does not guarantee the same checks ran for an accumulated diff.
-- Push triggers remain enabled for Renovate branches because `.github/renovate.json5` uses `automergeType: 'branch'`; Renovate needs passing branch checks before it can merge those updates directly.
-- Runtime publication guards and the site checkout use the repository's default
-  branch. Native branch filters remain `main`; Cloudflare's `--branch=main` is
-  the production deployment channel and remains independent of the checkout ref.
-- `tests` builds a local `:ci` image without package write access. `publish_ci` is the only Docker Checks job that pushes the shared `:ci` tag.
-- For each eligible push (including Renovate branches), non-skipped pull request or manual run, `production_smoke` builds the full `live` image and runs its normal CMD and user. `.github/scripts/production_smoke.sh` checks a real HTTP `GET /health`, Puma startup and a clean shutdown within 10 seconds. It uses `APP_ENV=test` to skip Google credentials and `--network none` with a loopback probe; production configuration and external integrations are not tested. Production publication depends on this check and the tests. Test and CI configuration changes can therefore publish an image too.
-- The `:ci` and production publication jobs and eligible Pages build jobs do not cancel active jobs; failed regeneration does not enter the Pages concurrency group; a newer pending job can replace an older pending job. Each qualifying backend run builds the complete checked-out revision. Old-ref reruns can update moving tags.
-- `regenerate_events.yml` and `jekyll_site.yml` build the `ci` target from the checked-out dependencies before invoking Jekyll. Both reuse the shared `ci` build cache without waiting for `docker_checks` to publish the moving tag; this also handles Renovate branch merges that leave that tag behind the current lockfile.
+- Both site workflows build their CI image locally from the checked-out dependencies. The `ci` build cache is shared with Docker Checks. Successful regeneration hands off to Pages via `workflow_run`. For a push triggering both workflows, the Pages selector defers to the regeneration run when it can confirm the workflow changed and was not deleted. If the comparison is unavailable or its file list omits the workflow, the direct deploy can still run. The Pages group serializes eligible builds and deploys. A newer pending build can replace an older pending build.
+- Regeneration and the Pages deployment run on the default branch. The native push filters still target `main` and Cloudflare uses `main` as its production channel. The Pages deploy uses the GitHub `github-pages` environment restricted to `main`. To scope `CSV_ENDPOINT` to an environment, create a regeneration environment restricted to `main`, set its secret, and reference that environment from the `regenerate` job. Confirm a successful regeneration before removing the repository-level secret. Cloudflare credentials can be scoped to the existing `github-pages` environment.
+- A failed download, an empty or malformed CSV, missing columns, a row with the wrong number of fields, or a missing event name or start date prevents CSV replacement and image pruning. An export with no event rows also fails before pruning. The successful auto-commit uses `GITHUB_TOKEN`, whose pushes do not start a second push workflow.
+
+## Backend verification and publication
+
+- Docker Checks compares immutable event revisions with full Git history. PR selection compares the merge result with the event's base commit. Pushes compare the previous and current commits. A missing comparison base runs all checks. Changes limited to root `AGENTS.md`, `README*`, or `docs/` skip Docker tests and publication. Markdown elsewhere remains eligible. The lint job selects Docker-related changes.
+- Same-repository `renovate/` PR events skip Docker Checks when both the PR author and the triggering actor are Renovate. Push checks run on Renovate branches and remain available for dependencies with branch automerge. Action SHAs and action image digest updates are reviewed through PRs.
+- `:ci` is the published CI tooling image. In-repository verification builds it locally. `:latest` is the most recently published eligible backend revision on the default branch. The same production build pushes a full commit SHA tag. `production_smoke` tests the same source revision with the image's normal CMD and user, loopback HTTP and SIGTERM in `APP_ENV=test`. The publisher performs a separate `linux/amd64` build. The smoke does not validate the published digest or production integrations.
+- Both writers use `ghcr-${{ github.repository }}` with `queue: max` and no cancellation of the active writer. Each rechecks the default-branch SHA just before Buildx, and production rechecks before sending its webhook. A branch update during the combined build and push can still precede the tag write. The webhook check stops the notification if the branch advanced. The webhook passes no digest to the downstream service.
+- If a publication fails because a docs-only or regeneration commit advanced the branch, start a new **Docker Checks → Run workflow** on `main` to verify and publish the current revision. A rerun of an old workflow uses the old revision and configuration. Automatic deletion of GHCR image versions is disabled.

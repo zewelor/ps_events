@@ -3,7 +3,7 @@ set -euo pipefail
 
 has_changes=false
 
-while IFS= read -r path || [[ -n "$path" ]]; do
+while IFS= read -r -d '' path; do
   [[ -z "$path" ]] && continue
   has_changes=true
 

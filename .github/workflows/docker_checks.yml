@@ -3,22 +3,22 @@ name: Docker Checks
 on:
   workflow_dispatch:
   push:
-    paths-ignore:
+    paths-ignore: &non_backend_paths
       - 'events.csv'
       - 'images/**'
       - 'events_listing/**'
   pull_request:
-    paths-ignore:
-      - 'events.csv'
-      - 'images/**'
-      - 'events_listing/**'
+    paths-ignore: *non_backend_paths
 
 env:
   COMPOSE_DOCKER_CLI_BUILD: 1
   DOCKER_BUILD_CHECKS_ANNOTATIONS: false
 
-permissions:
-  contents: read
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   changes:
@@ -29,52 +29,47 @@ jobs:
       github.triggering_actor != 'renovate[bot]' ||
       !startsWith(github.head_ref, 'renovate/')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       docker_lint: ${{ steps.detect.outputs.docker_lint }}
       tests: ${{ steps.detect.outputs.tests }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Select verification checks
         id: detect
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
-          BEFORE_SHA: ${{ github.event.before }}
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          TARGET_SHA: ${{ github.sha }}
-          ZERO_SHA: '0000000000000000000000000000000000000000'
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] ||
+            ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo '::notice::No comparable base commit or manual dispatch. Running all checks.'
             echo "docker_lint=true" >> "$GITHUB_OUTPUT"
             echo "tests=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          if [ "${EVENT_NAME}" = "pull_request" ]; then
-            git fetch --no-tags origin "${BASE_REF}"
-            changed_files="$(git diff --name-only --no-renames "origin/${BASE_REF}"...HEAD)"
-          elif [ "${BEFORE_SHA}" = "${ZERO_SHA}" ]; then
-            changed_files="$(jq -r '[.commits[]? | (.added[]?, .modified[]?, .removed[]?)] | unique | .[]' "$GITHUB_EVENT_PATH")"
-          else
-            changed_files="$(gh api "repos/${REPOSITORY}/compare/${BEFORE_SHA}...${TARGET_SHA}" --jq '.files[] | .filename, .previous_filename? | select(. != null)')"
-          fi
+          # A pull request checks out GitHub's merge commit, so diff the result against its base.
+          changed_files="$(mktemp)"
+          trap 'rm -f -- "$changed_files"' EXIT
+          git diff --name-only --no-renames -z "$BASE_SHA" "$GITHUB_SHA" -- > "$changed_files"
 
           docker_lint=false
-          while IFS= read -r path; do
+          while IFS= read -r -d '' path; do
             case "$path" in
               Dockerfile|.dockerignore|.hadolint.yaml|docker-compose*.yml|docker-compose*.yaml|.github/workflows/docker_checks.yml)
                 docker_lint=true
                 ;;
             esac
-          done <<EOF
-          ${changed_files}
-          EOF
+          done < "$changed_files"
 
-          tests_required="$(printf '%s\n' "$changed_files" | bash .github/scripts/docker_checks_tests_required.sh)"
+          tests_required="$(bash .github/scripts/docker_checks_tests_required.sh < "$changed_files")"
           echo "docker_lint=${docker_lint}" >> "$GITHUB_OUTPUT"
           echo "tests=${tests_required}" >> "$GITHUB_OUTPUT"
 
@@ -82,34 +77,44 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.docker_lint == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-      - uses: hadolint/hadolint-action@v3.5.0
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: Dockerfile
           config: .hadolint.yaml
 
       - name: Run droast (Dockerfile linter)
-        uses: immanuwell/dockerfile-roast@1.8.0
+        uses: immanuwell/dockerfile-roast@aa73c7a170beb780292b63a1d52025ce57092645 # 1.8.0
+        with:
+          image-tag: '1.8.0'
 
   tests:
     needs: changes
     if: ${{ needs.changes.outputs.tests == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     env:
       COMPOSE_FILE: docker-compose.ci.yml
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         id: buildx_test
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           push: false
           load: true
@@ -128,12 +133,14 @@ jobs:
           docker compose run --rm app bundle exec rake test
 
       - name: Jekyll doctor
+        env:
+          COMMIT_SHA: ${{ github.sha }}
         run: |
-          docker compose run --rm -e JEKYLL_ENV=production -e COMMIT_SHA=${{ github.sha }} -e BACKEND_HOST=http://sinatra:4567 app bundle exec jekyll doctor --source /app/events_listing
+          docker compose run --rm -e JEKYLL_ENV=production -e COMMIT_SHA -e BACKEND_HOST=http://sinatra:4567 app bundle exec jekyll doctor --source /app/events_listing
 
   production_smoke:
     if: >
-      always() &&
+      !cancelled() &&
       needs.changes.result == 'success' &&
       needs.tests.result == 'success' &&
       (needs.docker_lint.result == 'success' || needs.docker_lint.result == 'skipped')
@@ -142,16 +149,19 @@ jobs:
       - docker_lint
       - tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Build production image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           push: false
           load: true
@@ -167,7 +177,7 @@ jobs:
 
   publish_ci:
     if: >
-      always() &&
+      !cancelled() &&
       needs.changes.result == 'success' &&
       needs.tests.result == 'success' &&
       (needs.docker_lint.result == 'success' || needs.docker_lint.result == 'skipped') &&
@@ -178,6 +188,7 @@ jobs:
       - docker_lint
       - tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     concurrency:
       group: ghcr-${{ github.repository }}
       queue: max
@@ -186,20 +197,35 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - &verify_current_tip
+        name: Verify commit is still default-branch HEAD under package lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          tip="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${DEFAULT_BRANCH}" --jq .object.sha)"
+          if [[ "$GITHUB_SHA" != "$tip" ]]; then
+            echo "::error::Commit $GITHUB_SHA differs from default-branch tip $tip. Start a new Docker Checks run on $DEFAULT_BRANCH to recover."
+            exit 1
+          fi
+
       - name: Build and push CI image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           push: true
           target: ci
@@ -209,7 +235,7 @@ jobs:
 
   push_production:
     if: >
-      always() &&
+      !cancelled() &&
       needs.changes.result == 'success' &&
       needs.tests.result == 'success' &&
       (needs.docker_lint.result == 'success' || needs.docker_lint.result == 'skipped') &&
@@ -224,6 +250,7 @@ jobs:
       - publish_ci
       - production_smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     concurrency:
       group: ghcr-${{ github.repository }}
       queue: max
@@ -231,14 +258,15 @@ jobs:
     environment: production
     permissions:
       contents: read
-      deployments: write
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Docker meta
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
@@ -249,17 +277,19 @@ jobs:
 
       - name: Set up Docker Buildx
         id: buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - *verify_current_tip
+
       - name: Build and push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           push: true
           builder: ${{ steps.buildx.outputs.name }}
@@ -274,8 +304,11 @@ jobs:
           build-args: |
             GIT_CODE_VERSION=${{ github.sha }}
 
+      - *verify_current_tip
+
       - name: Deploy via webhook
         env:
-          deploy_url: ${{ secrets.DEPLOY_HOOK_URL }}
+          DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
         run: |
-          curl --fail --silent --show-error "$deploy_url"
+          curl --fail --silent --show-error --output /dev/null --connect-timeout 10 --max-time 60 \
+            --variable '%DEPLOY_HOOK_URL' --expand-url '{{DEPLOY_HOOK_URL}}'

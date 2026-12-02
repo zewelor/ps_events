@@ -1,6 +1,6 @@
 require "fileutils"
-require "json"
 require "open3"
+require "psych"
 require "tmpdir"
 require "minitest/autorun"
 
@@ -47,30 +47,44 @@ class DockerChecksRoutingTest < Minitest::Test
       git!(directory, "add", "-A")
       git!(directory, "commit", "-qm", "move runtime source into docs")
 
-      changed_paths = git_output!(directory, "diff", "--name-only", "--no-renames", "#{base_sha}...HEAD")
-        .lines.map(&:chomp).sort
+      changed_paths = git_output!(directory, "diff", "--name-only", "--no-renames", "-z", base_sha, "HEAD", "--").split("\0").sort
       assert_equal ["docs/event.md", "lib/server/event.rb"], changed_paths
       assert tests_required(*changed_paths)
     end
   end
 
-  def test_push_compare_rename_includes_previous_filename
-    response = {
-      files: [{filename: "docs/event.md", previous_filename: "lib/server/event.rb"}]
-    }.to_json
-    jq_filter = ".files[] | .filename, .previous_filename? | select(. != null)"
-    changed_paths, status = Open3.capture2("jq", "-r", jq_filter, stdin_data: response)
+  def test_docs_only_push_with_special_filenames_skips_tests
+    workflow = Psych.safe_load_file(File.expand_path("../.github/workflows/docker_checks.yml", __dir__), aliases: true)
+    selection = workflow.fetch("jobs").fetch("changes").fetch("steps").find { |step| step["id"] == "detect" }.fetch("run")
 
-    assert status.success?, "jq failed: #{changed_paths}"
-    changed_paths = changed_paths.lines.map(&:chomp).sort
-    assert_equal ["docs/event.md", "lib/server/event.rb"], changed_paths
-    assert tests_required(*changed_paths)
+    Dir.mktmpdir do |directory|
+      git!(directory, "init", "-q")
+      git!(directory, "config", "user.name", "Routing Test")
+      git!(directory, "config", "user.email", "routing@example.invalid")
+      git!(directory, "config", "core.quotePath", "true")
+      git!(directory, "commit", "--allow-empty", "-qm", "Empty base")
+      base_sha = git_output!(directory, "rev-parse", "HEAD").strip
+      FileUtils.mkdir_p(File.join(directory, "docs"))
+      File.write(File.join(directory, "docs/café.md"), "\n")
+      File.write(File.join(directory, "docs/line\nbreak.md"), "\n")
+      git!(directory, "add", "--", "docs/")
+      git!(directory, "commit", "-qm", "Documentation only")
+
+      destination = File.join(directory, "outputs")
+      env = {"GITHUB_EVENT_NAME" => "push", "BASE_SHA" => base_sha, "GITHUB_SHA" => "HEAD", "GITHUB_OUTPUT" => destination}
+      script_dir = File.join(directory, ".github/scripts")
+      FileUtils.mkdir_p(script_dir)
+      FileUtils.cp(SCRIPT, script_dir)
+      output, status = Open3.capture2e(env, "bash", "-c", selection, chdir: directory)
+      assert status.success?, output
+      assert_equal ["docker_lint=false", "tests=false"], File.readlines(destination, chomp: true)
+    end
   end
 
   private
 
   def tests_required(*paths)
-    output, status = Open3.capture2("bash", SCRIPT, stdin_data: paths.join("\n"))
+    output, status = Open3.capture2("bash", SCRIPT, stdin_data: paths.map { |path| "#{path}\0" }.join)
     assert status.success?, "routing helper failed: #{output}"
     output.strip == "true"
   end

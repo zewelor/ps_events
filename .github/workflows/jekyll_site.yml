@@ -18,41 +18,69 @@ on:
     types:
       - completed
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-  packages: read
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  # Build job
+  select_push:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      regenerate: ${{ steps.select.outputs.regenerate }}
+    steps:
+      - name: Check whether this push also triggers regeneration
+        id: select
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! regenerate="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE_SHA}...${GITHUB_SHA}" \
+            --jq 'any(.files[]; .filename == ".github/workflows/regenerate_events.yml" and .status != "removed")')"; then
+            echo '::warning::Push comparison unavailable. Continuing with the direct Pages deployment.'
+            regenerate=false
+          fi
+          printf 'regenerate=%s\n' "$regenerate" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: select_push
     if: >
+      !cancelled() &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
       (
         github.event_name != 'push' ||
-        !contains(toJSON(github.event.commits), '.github/workflows/regenerate_events.yml')
+        (needs.select_push.result == 'success' && needs.select_push.outputs.regenerate == 'false')
       )
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.deployment-url }}
+    permissions:
+      contents: read
     concurrency:
       group: "pages"
       cancel-in-progress: false
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.repository.default_branch }}
-
-      - name: Capture build SHA
-        id: build_sha
-        run: echo "value=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          persist-credentials: false
 
       - name: Set up Docker
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Build CI image for the checked-out dependencies
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           push: false
@@ -63,14 +91,15 @@ jobs:
           cache-to: type=gha,mode=max,scope=ci
 
       - name: Build Jekyll site
-        run: docker compose run -e JEKYLL_ENV=production -e BACKEND_HOST=${{ secrets.BACKEND_HOST }} -e COMMIT_SHA=${{ steps.build_sha.outputs.value }} app bundle exec jekyll build --source /app/events_listing --destination /app/_site
         env:
           COMPOSE_FILE: docker-compose.ci.yml
-          COMMIT_SHA: ${{ steps.build_sha.outputs.value }}
+          BACKEND_HOST: ${{ secrets.BACKEND_HOST }}
+          COMMIT_SHA: ${{ steps.checkout.outputs.commit }}
+        run: docker compose run --rm -e JEKYLL_ENV=production -e BACKEND_HOST -e COMMIT_SHA app bundle exec jekyll build --source /app/events_listing --destination /app/_site
 
       # Breaks some CSS styles
       - name: Minify HTML, CSS, and JS
-        uses: docker://devatherock/minify-js:3.1.0
+        uses: docker://devatherock/minify-js:3.1.0@sha256:cca5837fabfe5d11d8e751080f9a0de838ebfc58e6fc382c421a22d751b075c0
         with:
           directory: '_site'
           add_suffix: false
@@ -78,9 +107,10 @@ jobs:
             _site/assets/css/styles.css
 
       - name: Deploy
-        uses: cloudflare/wrangler-action@v4
+        id: deploy
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4.169.1'
           command: pages deploy ./_site --project-name=pxopulse --branch=main --commit-dirty=true # Directory of output assets
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
