@@ -112,5 +112,5 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          wranglerVersion: '4.169.1'
+          wranglerVersion: '4.170.0'
           command: pages deploy ./_site --project-name=pxopulse --branch=main --commit-dirty=true # Directory of output assets
