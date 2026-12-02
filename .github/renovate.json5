@@ -113,6 +113,13 @@
       automergeType: 'branch'
     },
     {
+      matchManagers: ['npm'],
+      matchPackageNames: ['@playwright/test'],
+      matchUpdateTypes: ['patch', 'minor'],
+      automerge: true,
+      automergeType: 'branch',
+    },
+    {
       matchManagers: [
         'bundler',
       ],
