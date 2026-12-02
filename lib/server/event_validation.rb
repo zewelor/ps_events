@@ -111,3 +111,5 @@ class EventValidation
     end
   end
 end
+
+# MCA-212 mixed runtime-input acceptance probe.
