@@ -11,20 +11,47 @@ class DockerChecksRoutingTest < Minitest::Test
     refute tests_required("AGENTS.md", "README.md", "README.adoc", "docs/lessons.md")
   end
 
-  def test_mixed_documentation_and_code_changes_run_tests
-    assert tests_required("README.md", "lib/server/event_validation.rb")
+  def test_frontend_and_administration_only_changes_skip_tests
+    paths = [
+      ".github/renovate.json5",
+      "events.csv",
+      "events_listing/about_us.md",
+      "events_listing/assets/images/event.webp",
+      "e2e/add_event_prefill.spec.js",
+      "test/ocr_review_test.js",
+      ".github/workflows/frontend_checks.yml",
+      ".github/workflows/README.md"
+    ]
+
+    paths.each do |path|
+      refute tests_required(path), path
+    end
+  end
+
+  def test_mixed_frontend_and_backend_changes_run_tests
+    assert tests_required("events_listing/about_us.md", ".github/renovate.json5", "lib/server/event_validation.rb")
+  end
+
+  def test_root_images_remain_backend_inputs
+    assert tests_required("images/event.webp")
+  end
+
+  def test_shared_frontend_inputs_run_backend_tests
+    assert tests_required("lib/event_schema.json")
+    assert tests_required("test/fixtures/ocr/images/pijama_2026_facebook_poster.jpg")
+    assert tests_required("test/server/something_test.js")
   end
 
   def test_markdown_outside_documentation_paths_runs_tests
-    assert tests_required("events_listing/about_us.md")
     assert tests_required("lib/templates/email.md")
     assert tests_required("bin/runtime-help.md")
-    assert tests_required(".github/workflows/README.md")
     assert tests_required(".agents/skills/README.md")
   end
 
   def test_workflow_changes_and_empty_change_sets_run_tests
     assert tests_required(".github/workflows/docker_checks.yml")
+    assert tests_required(".github/workflows/jekyll_site.yml")
+    assert tests_required(".github/workflows/regenerate_events.yml")
     assert tests_required
   end
 

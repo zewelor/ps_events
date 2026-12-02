@@ -8,12 +8,14 @@ while IFS= read -r -d '' path; do
   has_changes=true
 
   case "$path" in
-    AGENTS.md|README*|docs/*) ;;
-    *)
-      echo true
-      exit 0
-      ;;
+    AGENTS.md|README*|docs/*) continue ;;
+    events.csv|events_listing/*|e2e/*) continue ;;
+    .github/workflows/frontend_checks.yml|.github/workflows/README.md|.github/renovate.json5) continue ;;
+    test/*_test.js) [[ "${path#test/}" == */* ]] || continue ;;
   esac
+
+  echo true
+  exit 0
 done
 
 # Fail safe when change detection returns no paths: do not skip verification.

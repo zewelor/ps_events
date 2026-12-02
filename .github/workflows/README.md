@@ -19,8 +19,8 @@ flowchart TD
 
     frontend_change["push / PR touching frontend inputs<br/>or manual"] --> frontend_checks["Frontend Checks<br/>JS tests and Jekyll with Chromium"]
 
-    backend_change["push / PR touching backend inputs<br/>or manual"] --> docker_changes["Docker Checks: changes<br/>excludes eligible Renovate bot PR events"]
-    docker_changes -->|tests eligible| docker_tests["tests<br/>builds local CI image"]
+    backend_change["push / PR with files outside site paths<br/>or manual"] --> docker_changes["Docker Checks: changes<br/>excludes eligible Renovate bot PR events"]
+    docker_changes -->|backend verification needed| docker_tests["tests<br/>builds local CI image"]
     docker_changes -->|Docker lint eligible| docker_lint["docker_lint"]
     docker_tests --> docker_ci["publish_ci on current default branch<br/>push :ci under shared GHCR lock"]
     docker_lint --> docker_ci
@@ -38,7 +38,7 @@ flowchart TD
 
 ## Backend verification and publication
 
-- Docker Checks compares immutable event revisions with full Git history. PR selection compares the merge result with the event's base commit. Pushes compare the previous and current commits. A missing comparison base runs all checks. Changes limited to root `AGENTS.md`, `README*`, or `docs/` skip Docker tests and publication. Markdown elsewhere remains eligible. The lint job selects Docker-related changes.
+- Docker Checks compares immutable event revisions with full Git history. PR selection compares the merge result with the event's base commit. Pushes compare the previous and current commits. A missing comparison base or a manual run selects all checks. Changes limited to root `AGENTS.md`, `README*`, `docs/`, the workflow map, Renovate configuration, or frontend inputs skip backend tests, smoke, and publication. Frontend inputs here include site files, E2E, top-level JavaScript tests, and the Frontend Checks workflow. Shared inputs such as the event schema, Docker configuration, and mixed changes with backend inputs still select backend verification. Root `images/` is part of the production Docker context and selects backend verification. The lint job selects Docker-related changes.
 - Same-repository `renovate/` PR events skip Docker Checks when both the PR author and the triggering actor are Renovate. Push checks run on Renovate branches. Renovate merges action update PRs after CI passes. Updates to `docker://` action image digests require manual review.
 - `:ci` is the published CI tooling image. In-repository verification builds it locally. `:latest` is the most recently published eligible backend revision on the default branch. The same production build pushes a full commit SHA tag. `production_smoke` tests the same source revision with the image's normal CMD and user, loopback HTTP and SIGTERM in `APP_ENV=test`. The publisher performs a separate `linux/amd64` build. The smoke does not validate the published digest or production integrations.
 - Both writers use `ghcr-${{ github.repository }}` with `queue: max` and no cancellation of the active writer. Each rechecks the default-branch SHA just before Buildx, and production rechecks before sending its webhook. A branch update during the combined build and push can still precede the tag write. The webhook check stops the notification if the branch advanced. The webhook passes no digest to the downstream service.
