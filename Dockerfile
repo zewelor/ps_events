@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM ghcr.io/zewelor/ruby:4.0.10-slim@sha256:9e16c38df67e896489f6761768d1b21d4b83bc7b382e111feca0e02fbbcae41e AS base
+FROM ghcr.io/zewelor/ruby:4.0.10-slim@sha256:6b896afad58de3f77ef504747457012c1cf4d40b9f80e0900e0b32543e59866b AS base
 
 WORKDIR /app
 
