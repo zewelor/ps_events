@@ -38,6 +38,22 @@ class AddEventServiceTest < Minitest::Test
     result
   end
 
+  def test_phone_is_sent_as_text_without_changing_dates_or_times
+    @sheets.headers.reverse!
+    assert_equal "added", save(@event.merge(contact_tel: "+351 291 123 456"))[:status]
+
+    columns = @sheets.headers.zip(@sheets.rows.fetch(0)).to_h
+    assert_equal "'+351 291 123 456", columns.fetch("phone")
+    assert_equal ["9/10/2026", "18:00", "09/10/2026", "20:00"],
+      columns.values_at("start_date", "start_time", "end_date", "end_time")
+  end
+
+  def test_missing_phone_is_sent_as_empty
+    assert_equal "added", save[:status]
+
+    assert_equal "", @sheets.rows.fetch(0).fetch(@sheets.headers.index("phone"))
+  end
+
   def test_equivalent_replay_ignores_metadata_and_normalizes_dates_case_and_whitespace
     original = save(image_path: "original.webp")
     replay = save(@event.merge(name: "  CONCERTO   DE TESTE ", start_date: "09/10/2026"), image_path: "new-uuid.webp")
