@@ -3,11 +3,7 @@ name: Docker Checks
 on:
   workflow_dispatch:
   push:
-    paths-ignore: &non_backend_paths
-      - 'events.csv'
-      - 'events_listing/**'
   pull_request:
-    paths-ignore: *non_backend_paths
 
 env:
   COMPOSE_DOCKER_CLI_BUILD: 1
@@ -34,6 +30,7 @@ jobs:
     outputs:
       docker_lint: ${{ steps.detect.outputs.docker_lint }}
       tests: ${{ steps.detect.outputs.tests }}
+      image: ${{ steps.detect.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -51,26 +48,59 @@ jobs:
             echo '::notice::No comparable base commit or manual dispatch. Running all checks.'
             echo "docker_lint=true" >> "$GITHUB_OUTPUT"
             echo "tests=true" >> "$GITHUB_OUTPUT"
+            echo "image=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           # A pull request checks out GitHub's merge commit, so diff the result against its base.
-          changed_files="$(mktemp)"
-          trap 'rm -f -- "$changed_files"' EXIT
+          work_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$work_dir"' EXIT
+          changed_files="$work_dir/changed"
           git diff --name-only --no-renames -z "$BASE_SHA" "$GITHUB_SHA" -- > "$changed_files"
 
           docker_lint=false
+          image=false
+          if [[ ! -s "$changed_files" ]]; then
+            image=true
+          fi
           while IFS= read -r -d '' path; do
             case "$path" in
-              Dockerfile|.dockerignore|.hadolint.yaml|docker-compose*.yml|docker-compose*.yaml|.github/workflows/docker_checks.yml)
+              Dockerfile|.dockerignore|Dockerfile.dockerignore|.hadolint.yaml|docker-compose*.yml|docker-compose*.yaml|.github/workflows/docker_checks.yml)
                 docker_lint=true
+                ;;
+            esac
+            case "$path" in
+              Dockerfile|.dockerignore|Dockerfile.dockerignore|.github/workflows/docker_checks.yml|.github/scripts/docker_checks_tests_required.sh|.github/scripts/export_docker_context.sh|.github/scripts/production_smoke.sh)
+                image=true
                 ;;
             esac
           done < "$changed_files"
 
-          tests_required="$(bash .github/scripts/docker_checks_tests_required.sh < "$changed_files")"
+          if [[ "$image" == false ]]; then
+            # A removed or renamed runtime path can exist only in the base context.
+            for revision in "$GITHUB_SHA" "$BASE_SHA"; do
+              snapshot="$(mktemp -d "$work_dir/snapshot.XXXXXX")"
+              mkdir "$snapshot/source"
+              GIT_INDEX_FILE="$snapshot/index" git read-tree "$revision"
+              GIT_INDEX_FILE="$snapshot/index" git checkout-index --all --prefix="$snapshot/source/"
+              bash .github/scripts/export_docker_context.sh "$snapshot/source" "$snapshot/context"
+              while IFS= read -r -d '' path; do
+                if [[ -e "$snapshot/context/$path" || -L "$snapshot/context/$path" ]]; then
+                  image=true
+                  break 2
+                fi
+              done < "$changed_files"
+            done
+          fi
+
+          if [[ "$image" == true ]]; then
+            tests_required=true
+          else
+            tests_required="$(bash .github/scripts/docker_checks_tests_required.sh < "$changed_files")"
+          fi
           echo "docker_lint=${docker_lint}" >> "$GITHUB_OUTPUT"
           echo "tests=${tests_required}" >> "$GITHUB_OUTPUT"
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
 
   docker_lint:
     needs: changes
@@ -141,8 +171,9 @@ jobs:
     if: >
       !cancelled() &&
       needs.changes.result == 'success' &&
+      needs.changes.outputs.image == 'true' &&
       needs.tests.result == 'success' &&
-      (needs.docker_lint.result == 'success' || needs.docker_lint.result == 'skipped')
+      (needs.docker_lint.result == 'success' || (needs.changes.outputs.docker_lint != 'true' && needs.docker_lint.result == 'skipped'))
     needs:
       - changes
       - docker_lint
@@ -178,10 +209,12 @@ jobs:
     if: >
       !cancelled() &&
       needs.changes.result == 'success' &&
+      needs.changes.outputs.image == 'true' &&
       needs.tests.result == 'success' &&
-      (needs.docker_lint.result == 'success' || needs.docker_lint.result == 'skipped') &&
+      (needs.docker_lint.result == 'success' || (needs.changes.outputs.docker_lint != 'true' && needs.docker_lint.result == 'skipped')) &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-      github.event_name != 'pull_request'
+      github.event_name != 'pull_request' &&
+      !github.event.deleted
     needs:
       - changes
       - docker_lint
@@ -236,12 +269,14 @@ jobs:
     if: >
       !cancelled() &&
       needs.changes.result == 'success' &&
+      needs.changes.outputs.image == 'true' &&
       needs.tests.result == 'success' &&
-      (needs.docker_lint.result == 'success' || needs.docker_lint.result == 'skipped') &&
+      (needs.docker_lint.result == 'success' || (needs.changes.outputs.docker_lint != 'true' && needs.docker_lint.result == 'skipped')) &&
       needs.publish_ci.result == 'success' &&
       needs.production_smoke.result == 'success' &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-      github.event_name != 'pull_request'
+      github.event_name != 'pull_request' &&
+      !github.event.deleted
     needs:
       - changes
       - docker_lint

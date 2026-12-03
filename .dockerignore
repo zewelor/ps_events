@@ -12,6 +12,7 @@
 
 # Documentation and repository config
 *.md
+/README*
 docs/
 Dockerfile*
 dockerized*

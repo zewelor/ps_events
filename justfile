@@ -11,30 +11,24 @@ docker_build:
 
 # Show the files sent to Docker using Docker's own context filtering.
 show_dockerignore:
-  #!/bin/sh
-  set -eu
-  LC_ALL=C
-  export LC_ALL
+  #!/usr/bin/env bash
+  set -euo pipefail
+  export LC_ALL=C
 
   test_dir="$(mktemp -d)"
   trap 'rm -rf "$test_dir"' 0 1 2 3 15
   mkdir -p "$test_dir/context"
 
-  docker build --file - --progress=quiet --output "type=local,dest=$test_dir/context" . >/dev/null <<-'EOF'
-  # syntax=docker/dockerfile:1
-  #check=skip=CopyIgnoredFile
-  FROM scratch
-  COPY . /context
-  EOF
+  bash .github/scripts/export_docker_context.sh . "$test_dir/context"
 
-  find "$test_dir/context/context" \( -type f -o -type l \) -print |
-    sed "s#^$test_dir/context/context/##" |
+  (cd "$test_dir/context" && find . \( -type f -o -type l \) -print) |
+    sed 's#^\./##' |
     sort > "$test_dir/included"
 
   cat "$test_dir/included"
   printf '\n%s\n' '---'
   printf 'Total files:\t%s\n' "$(wc -l < "$test_dir/included" | awk '{print $1}')"
-  printf 'Total size:\t%s\n' "$(du -sh "$test_dir/context/context" | awk '{print $1}')"
+  printf 'Total size:\t%s\n' "$(du -sh "$test_dir/context" | awk '{print $1}')"
 
 
 jekyll *args='':

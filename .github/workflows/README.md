@@ -19,12 +19,12 @@ flowchart TD
 
     frontend_change["push / PR touching frontend inputs<br/>or manual"] --> frontend_checks["Frontend Checks<br/>JS tests and Jekyll with Chromium"]
 
-    backend_change["push / PR with files outside site paths<br/>or manual"] --> docker_changes["Docker Checks: changes<br/>excludes eligible Renovate bot PR events"]
+    backend_change["push / PR or manual"] --> docker_changes["Docker Checks: changes<br/>compare Git diff with BuildKit contexts<br/>excludes eligible Renovate bot PR events"]
     docker_changes -->|backend verification needed| docker_tests["tests<br/>builds local CI image"]
     docker_changes -->|Docker lint eligible| docker_lint["docker_lint"]
-    docker_tests --> docker_ci["publish_ci on current default branch<br/>push :ci under shared GHCR lock"]
+    docker_tests -->|image publication eligible| docker_ci["publish_ci on current default branch<br/>push :ci under shared GHCR lock"]
     docker_lint --> docker_ci
-    docker_tests --> docker_smoke["production_smoke<br/>Puma HTTP and graceful shutdown"]
+    docker_tests -->|image verification needed| docker_smoke["production_smoke<br/>Puma HTTP and graceful shutdown"]
     docker_lint --> docker_smoke
     docker_ci --> docker_production["push_production on current default branch<br/>image and webhook under shared GHCR lock"]
     docker_smoke --> docker_production
@@ -38,8 +38,10 @@ flowchart TD
 
 ## Backend verification and publication
 
-- Docker Checks compares immutable event revisions with full Git history. PR selection compares the merge result with the event's base commit. Pushes compare the previous and current commits. A missing comparison base or a manual run selects all checks. Changes limited to root `AGENTS.md`, `README*`, `docs/`, the workflow map, Renovate configuration, or frontend inputs skip backend tests, smoke, and publication. Frontend inputs here include site files, E2E, top-level JavaScript tests, and the Frontend Checks workflow. Shared inputs such as the event schema, Docker configuration, and mixed changes with backend inputs still select backend verification. Root `images/` is part of the production Docker context and selects backend verification. The lint job selects Docker-related changes.
+- Docker Checks compares immutable event revisions with full Git history. PR selection compares the merge result with the event's base commit. Pushes compare the previous and current commits. A missing comparison base or a manual run selects all checks. An empty diff selects backend tests and image verification and publication. Lint is selected for Docker-related paths, including both Docker ignore files.
+- Image selection checks changed paths against the BuildKit context exported from the current revision and, if needed, the base revision. It uses the same exporter as `just show_dockerignore`, including `Dockerfile.dockerignore` when present. Changes to the Dockerfile, ignore files, or Docker Checks workflow and its scripts also select images. Paths excluded from both contexts follow the ordinary test and lint rules and skip image publication.
+- `push_production` requires successful `publish_ci` and `production_smoke` from the same run. Each eligible production push refreshes `:ci` from its own revision, including dependency changes from any superseded run.
 - Same-repository `renovate/` PR events skip Docker Checks when both the PR author and the triggering actor are Renovate. Push checks run on Renovate branches. Renovate merges action update PRs after CI passes. Updates to `docker://` action image digests require manual review.
-- `:ci` is the published CI tooling image. In-repository verification builds it locally. `:latest` is the most recently published eligible backend revision on the default branch. The same production build pushes a full commit SHA tag. `production_smoke` tests the same source revision with the image's normal CMD and user, loopback HTTP and SIGTERM in `APP_ENV=test`. The publisher performs a separate `linux/amd64` build. The smoke does not validate the published digest or production integrations.
+- `:ci` is the published CI tooling image. In-repository verification builds it locally. `:latest` is the most recently published production-image-eligible revision on the default branch. The same production build pushes a full commit SHA tag. `production_smoke` tests the same source revision with the image's normal CMD and user, loopback HTTP and SIGTERM in `APP_ENV=test`. The publisher performs a separate `linux/amd64` build. The smoke does not validate the published digest or production integrations.
 - Both writers use `ghcr-${{ github.repository }}` with `queue: max` and no cancellation of the active writer. Each rechecks the default-branch SHA just before Buildx, and production rechecks before sending its webhook. A branch update during the combined build and push can still precede the tag write. The webhook check stops the notification if the branch advanced. The webhook passes no digest to the downstream service.
-- If publication fails because a newer commit advanced the branch and that commit skips backend publication (for example, a frontend-only or Renovate configuration change), start a new **Docker Checks → Run workflow** on `main` to verify and publish the current revision. A rerun of an old workflow uses the old revision and configuration. Automatic deletion of GHCR image versions is disabled.
+- An eligible newer push can recover unpublished changes from a superseded run. If the branch advances to a revision that skips publication, start a new **Docker Checks → Run workflow** on `main` to verify and publish both tags and send the deploy webhook. A rerun of an old workflow uses the old revision and configuration. Automatic deletion of GHCR image versions is disabled.
