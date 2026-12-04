@@ -56,6 +56,23 @@ class EventSpanMarkupTest < Minitest::Test
     end
   end
 
+  def test_event_contacts_only_render_valid_phone_numbers
+    build_site do |destination, build_output|
+      assert_includes event_page(destination, "Férias de Páscoa"), "+351 291 123 456"
+
+      with_email = event_page(destination, "Concerto com hora final")
+      assert_includes with_email, "mailto:contact@example.com"
+      refute_includes with_email, "#ERROR!"
+
+      without_contacts = event_page(destination, "Concerto sem hora final")
+      refute_includes without_contacts, "Contactos:"
+      refute_includes without_contacts, "12345"
+
+      assert_includes build_output, "Ignoring invalid phone in events CSV record 3"
+      assert_includes build_output, "Ignoring invalid phone in events CSV record 4"
+    end
+  end
+
   private
 
   def event_links(html)
@@ -91,7 +108,7 @@ class EventSpanMarkupTest < Minitest::Test
 
         assert status.success?, "Jekyll build failed:\n#{stdout}\n#{stderr}"
 
-        yield destination
+        yield destination, "#{stdout}\n#{stderr}"
       end
     end
   end

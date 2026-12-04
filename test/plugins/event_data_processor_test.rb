@@ -4,6 +4,7 @@ require "open3"
 class EventDataProcessorTest < Minitest::Test
   def test_required_configuration_and_event_fields_fail_clearly
     program = <<~RUBY
+      require "json"
       require "jekyll"
       require_relative "events_listing/_plugins/event_data_processor"
 
@@ -15,7 +16,8 @@ class EventDataProcessorTest < Minitest::Test
       when "dir" then config["page_gen"][0].delete("dir")
       else event.delete(ARGV.fetch(0))
       end
-      site = Struct.new(:config, :data).new(config, {"events" => [event]})
+      data = {"events" => [event], "event_schema" => JSON.parse(File.read("lib/event_schema.json"))}
+      site = Struct.new(:config, :data).new(config, data)
       Jekyll::Hooks.trigger(:site, :post_read, site)
     RUBY
 
