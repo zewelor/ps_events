@@ -234,13 +234,6 @@ configure do
     ENV.fetch("ALLOWED_ORIGIN", "https://pxopulse.com") # overridden in development via docker-compose
 end
 
-configure do
-  next if ENV["APP_ENV"] == "test"
-
-  code_version = ENV.fetch("GIT_CODE_VERSION", "unknown").to_s
-  puts "ℹ️ GIT_CODE_VERSION=#{code_version}"
-end
-
 # Register authentication methods
 configure do
   # Google OAuth - always available

@@ -22,11 +22,11 @@ flowchart TD
     backend_change["push / PR or manual"] --> docker_changes["Docker Checks: changes<br/>compare Git diff with BuildKit contexts<br/>excludes eligible Renovate bot PR events"]
     docker_changes -->|backend verification needed| docker_tests["tests<br/>builds local CI image"]
     docker_changes -->|Docker lint eligible| docker_lint["docker_lint"]
-    docker_tests -->|image publication eligible| docker_ci["publish_ci on current default branch<br/>push :ci under shared GHCR lock"]
+    docker_tests -->|image publication eligible| docker_ci["publish_ci on current default branch<br/>push and attest :ci under shared GHCR lock"]
     docker_lint --> docker_ci
     docker_tests -->|image verification needed| docker_smoke["production_smoke<br/>Puma HTTP and graceful shutdown"]
     docker_lint --> docker_smoke
-    docker_ci --> docker_production["push_production on current default branch<br/>image and webhook under shared GHCR lock"]
+    docker_ci --> docker_production["push_production on current default branch<br/>push image, attest digest and call webhook under shared GHCR lock"]
     docker_smoke --> docker_production
 ```
 
@@ -43,5 +43,7 @@ flowchart TD
 - `push_production` requires successful `publish_ci` and `production_smoke` from the same run. Each eligible production push refreshes `:ci` from its own revision, including dependency changes from any superseded run.
 - Same-repository `renovate/` PR events skip Docker Checks when both the PR author and the triggering actor are Renovate. Push checks run on Renovate branches. Renovate merges action update PRs after CI passes. Updates to `docker://` action image digests require manual review.
 - `:ci` is the published CI tooling image. In-repository verification builds it locally. `:latest` is the most recently published production-image-eligible revision on the default branch. The same production build pushes a full commit SHA tag. `production_smoke` tests the same source revision with the image's normal CMD and user, loopback HTTP and SIGTERM in `APP_ENV=test`. The publisher performs a separate `linux/amd64` build. The smoke does not validate the published digest or production integrations.
+- Both published images use a pinned Ruby base and Debian snapshot, checked watchexec archives and the locked Ruby gems. The production OCR client reads the model catalog bundled with RubyLLM. Update the Debian snapshot and artifact checksums when updating those inputs.
+- The publishers normalize image and layer timestamps and use stable metadata. The production SHA tag identifies the source revision externally. GitHub Actions attests each published digest separately so an attestation does not change it.
 - Both writers use `ghcr-${{ github.repository }}` with `queue: max` and no cancellation of the active writer. Each rechecks the default-branch SHA just before Buildx, and production rechecks before sending its webhook. A branch update during the combined build and push can still precede the tag write. The webhook check stops the notification if the branch advanced. The webhook passes no digest to the downstream service.
 - An eligible newer push can recover unpublished changes from a superseded run. If the branch advances to a revision that skips publication, start a new **Docker Checks → Run workflow** on `main` to verify and publish both tags and send the deploy webhook. A rerun of an old workflow uses the old revision and configuration. Automatic deletion of GHCR image versions is disabled.

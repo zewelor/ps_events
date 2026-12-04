@@ -229,6 +229,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -258,13 +260,25 @@ jobs:
           fi
 
       - name: Build and push CI image
+        id: build_ci
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
-          push: true
           target: ci
+          platforms: linux/amd64
           tags: ghcr.io/${{ github.repository }}:ci
+          labels: &publish_labels org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          outputs: &publish_output type=image,push=true,oci-mediatypes=true,rewrite-timestamp=true
+          provenance: false
           cache-from: type=gha,scope=ci
           cache-to: type=gha,mode=max,scope=ci
+
+      - name: Attest the CI image digest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.build_ci.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
 
   push_production:
     if: >
@@ -294,21 +308,12 @@ jobs:
     permissions:
       contents: read
       packages: write
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-
-      - name: Docker meta
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            # full length sha
-            type=sha,format=long,prefix=
-          flavor: |
-            latest=true
 
       - name: Set up Docker Buildx
         id: buildx
@@ -324,9 +329,9 @@ jobs:
       - *verify_current_tip
 
       - name: Build and push
+        id: build_live
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
-          push: true
           builder: ${{ steps.buildx.outputs.name }}
           target: live
           platforms: linux/amd64
@@ -334,10 +339,20 @@ jobs:
             type=gha,scope=live
             type=gha,scope=ci
           cache-to: type=gha,mode=max,scope=live
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            GIT_CODE_VERSION=${{ github.sha }}
+          tags: |
+            ghcr.io/${{ github.repository }}:latest
+            ghcr.io/${{ github.repository }}:${{ github.sha }}
+          labels: *publish_labels
+          outputs: *publish_output
+          provenance: false
+
+      - name: Attest the production image digest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.build_live.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
 
       - *verify_current_tip
 
