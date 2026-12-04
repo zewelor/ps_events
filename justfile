@@ -19,7 +19,7 @@ show_dockerignore:
   trap 'rm -rf "$test_dir"' 0 1 2 3 15
   mkdir -p "$test_dir/context"
 
-  bash .github/scripts/export_docker_context.sh . "$test_dir/context"
+  BUILDKIT_PROGRESS=quiet bash .github/scripts/export_docker_context.sh . "type=local,dest=$test_dir/context" >/dev/null
 
   (cd "$test_dir/context" && find . \( -type f -o -type l \) -print) |
     sed 's#^\./##' |

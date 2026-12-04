@@ -83,7 +83,8 @@ jobs:
               mkdir "$snapshot/source"
               GIT_INDEX_FILE="$snapshot/index" git read-tree "$revision"
               GIT_INDEX_FILE="$snapshot/index" git checkout-index --all --prefix="$snapshot/source/"
-              bash .github/scripts/export_docker_context.sh "$snapshot/source" "$snapshot/context"
+              BUILDKIT_PROGRESS=quiet bash .github/scripts/export_docker_context.sh "$snapshot/source" \
+                "type=local,dest=$snapshot/context" >/dev/null
               while IFS= read -r -d '' path; do
                 if [[ -e "$snapshot/context/$path" || -L "$snapshot/context/$path" ]]; then
                   image=true

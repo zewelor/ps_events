@@ -210,11 +210,12 @@ class DockerChecksRoutingTest < Minitest::Test
 
     File.write(File.join(script_dir, File.basename(CONTEXT_EXPORT)), <<~BASH)
       set -euo pipefail
-      mkdir -p "$2"
+      destination="${2#type=local,dest=}"
+      mkdir -p "$destination"
       for path in #{Shellwords.join(included)}; do
         if [[ -e "$1/$path" ]]; then
-          mkdir -p "$2/$(dirname "$path")"
-          touch "$2/$path"
+          mkdir -p "$destination/$(dirname "$path")"
+          touch "$destination/$path"
         fi
       done
     BASH
