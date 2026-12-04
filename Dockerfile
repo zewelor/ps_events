@@ -101,7 +101,7 @@ FROM basedev AS baseliveci
 
 # Workdir is declared in this Dockerfile's base stage
 # hadolint ignore=DL3045
-COPY --chown=1000:1000 Gemfile Gemfile.lock ./
+COPY --chown=1000:1000 --chmod=0644 Gemfile Gemfile.lock ./
 
 FROM baseliveci AS ci
 
@@ -111,7 +111,8 @@ RUN mkdir -p $BUNDLE_PATH && \
 
 RUN bundle install "-j$(nproc)" --retry 3 && \
     rm -rf ~/.bundle/ "${BUNDLE_PATH}"/ruby/*/cache "${BUNDLE_PATH}"/ruby/*/bundler/gems/*/.git && \
-    find "$BUNDLE_PATH" -path '*/extensions/*' -type f \( -name gem_make.out -o -name mkmf.log \) -delete
+    find "$BUNDLE_PATH" -path '*/extensions/*' -type f \( -name gem_make.out -o -name mkmf.log \) -delete && \
+    find "$BUNDLE_PATH" -type d -perm /022 -exec chmod go-w {} +
 
 FROM baseliveci AS live_builder
 
@@ -119,7 +120,8 @@ ENV BUNDLE_WITHOUT="development:test:jekyll_plugins"
 
 RUN bundle install "-j$(nproc)" --retry 3 && \
     rm -rf ~/.bundle/ "${BUNDLE_PATH}"/ruby/*/cache "${BUNDLE_PATH}"/ruby/*/bundler/gems/*/.git && \
-    find "$BUNDLE_PATH" -path '*/extensions/*' -type f \( -name gem_make.out -o -name mkmf.log \) -delete
+    find "$BUNDLE_PATH" -path '*/extensions/*' -type f \( -name gem_make.out -o -name mkmf.log \) -delete && \
+    find "$BUNDLE_PATH" -type d -perm /022 -exec chmod go-w {} +
 
 FROM base AS live
 
@@ -134,7 +136,7 @@ ENV BUNDLE_DEPLOYMENT="1" \
 # hadolint ignore=DL3045
 COPY --chown=1000:1000 --from=live_builder $BUNDLE_PATH $BUNDLE_PATH
 # hadolint ignore=DL3045
-COPY --chown=1000:1000 . ./
+COPY --chown=1000:1000 --chmod=u=rwX,go=rX . ./
 
 USER 1000:1000
 

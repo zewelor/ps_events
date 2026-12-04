@@ -146,6 +146,7 @@ jobs:
       - name: Build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
+          context: .
           push: false
           load: true
           cache-from: type=gha,scope=ci
@@ -194,6 +195,7 @@ jobs:
       - name: Build production image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
+          context: .
           push: false
           load: true
           target: live
@@ -263,6 +265,7 @@ jobs:
         id: build_ci
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
+          context: .
           target: ci
           platforms: linux/amd64
           tags: ghcr.io/${{ github.repository }}:ci
@@ -332,6 +335,7 @@ jobs:
         id: build_live
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
+          context: .
           builder: ${{ steps.buildx.outputs.name }}
           target: live
           platforms: linux/amd64
