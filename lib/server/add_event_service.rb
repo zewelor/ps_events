@@ -27,6 +27,10 @@ class AddEventService
     column_names = %w[added_at submitted_by name start_date start_time end_date end_time location description category organizer email phone price image link_1 link_2 link_3 link_4]
     columns = column_names.zip(row).to_h
 
+    # USER_ENTERED consumes the apostrophe and stores the phone as literal text.
+    phone = columns.fetch("phone")
+    columns["phone"] = "'#{phone}" unless phone.empty?
+
     result = @google_sheets.append_row(@spreadsheet_id, @events_range, @duplicates.headers.map { |header| columns.fetch(header) })
     range = result&.updates&.updated_range
     raise "Append outcome is unknown; read the live sheet before retrying" if range.to_s.empty?
