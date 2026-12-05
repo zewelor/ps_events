@@ -109,9 +109,9 @@ GEM
       multi_json (~> 1.21, >= 1.21.2)
       representable (~> 3.3, >= 3.3.1)
       retriable (>= 3.1, < 5.0)
-    google-apis-sheets_v4 (0.51.0)
+    google-apis-sheets_v4 (0.52.0)
       google-apis-core (>= 0.15.0, < 2.a)
-    google-cloud-env (2.4.1)
+    google-cloud-env (2.4.3)
       base64 (~> 0.2)
       faraday (>= 1.0, < 3.a)
     google-logging-utils (0.2.2)
@@ -121,7 +121,7 @@ GEM
     google-protobuf (4.36.2-x86_64-linux-gnu)
       bigdecimal
       rake (~> 13.3)
-    googleauth (1.17.7)
+    googleauth (1.17.10)
       faraday (>= 1.0, < 3.a)
       google-cloud-env (~> 2.2)
       google-logging-utils (~> 0.1)
@@ -177,7 +177,7 @@ GEM
     json-schema (6.2.1)
       addressable (~> 2.8)
       bigdecimal (>= 3.1, < 5)
-    jwt (3.3.0)
+    jwt (3.3.2)
       base64
     kramdown (2.5.2)
       rexml (>= 3.4.4)
@@ -253,7 +253,7 @@ GEM
     regexp_parser (2.13.1)
     reline (0.7.0)
       io-console (~> 0.5)
-    representable (3.3.1)
+    representable (3.4.0)
       declarative (< 0.1.0)
       trailblazer-option (>= 0.1.1, < 0.2.0)
       uber (< 0.2.0)
@@ -358,7 +358,7 @@ DEPENDENCIES
   csv
   debug
   dry-validation (~> 1.11)
-  google-apis-sheets_v4 (~> 0.51.0)
+  google-apis-sheets_v4 (~> 0.52.0)
   icalendar
   irb
   jekyll (~> 4.4)
