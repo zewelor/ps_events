@@ -47,6 +47,13 @@ When updating GitHub Actions workflows, always run Ruby/Jekyll-related commands 
 
 If code during tests output anything on the console, capture it using capture_io
 
+## Backend deployment handoff
+
+For backend release work, verify CI and the published image. The user verifies
+the running backend in the current hosting environment. When that verification
+is required, hand off the CI run link, commit SHA, and published image digest.
+Record the deployment check as pending until the user confirms it.
+
 ## Tools
 
 Used in this project
