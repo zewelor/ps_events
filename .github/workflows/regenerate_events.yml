@@ -73,7 +73,7 @@ jobs:
           docker compose run --rm -e JEKYLL_ENV=production -e BACKEND_HOST -e COMMIT_SHA app bundle exec jekyll build --source /app/events_listing --destination /app/_site
 
       - name: Auto-commit updated events files
-        uses: stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c # v7
+        uses: stefanzweifel/git-auto-commit-action@4dc6a2eaa28d93d9006234eba20f1ae71db6dced # v7
         with:
           commit_message: "Regenerate events files and prune unreferenced images"
           # The tracked .gitkeep makes this path valid after the last WebP is removed.
