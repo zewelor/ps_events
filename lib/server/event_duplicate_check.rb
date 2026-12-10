@@ -1,5 +1,6 @@
 require "digest"
 require "uri"
+require_relative "event_validation"
 require_relative "ocr/places"
 require_relative "sheet_investigator"
 
@@ -10,6 +11,8 @@ class EventDuplicateCheck
   REQUIRED_COLUMNS = [*FIELD_COLUMNS.values, "added_at", "submitted_by", "image"].freeze
   LINK_FIELDS = %i[event_link1 event_link2 event_link3 event_link4].freeze
   ANCILLARY_FIELDS = [:contact_email, :contact_tel, *LINK_FIELDS].freeze
+  CLOCK_TIME = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
+  CATEGORY_KEYS = EventValidation::SCHEMA.dig("properties", "category", "enum").map { |name| Ocr::Places.folded_key(name) }.freeze
 
   # These four venues are separate sites. Other catalogue entries can name a room,
   # its building or the surrounding square and cannot establish separation.
@@ -80,6 +83,8 @@ class EventDuplicateCheck
   end
 
   def distinct_same_day?(incoming, stored, incoming_place, stored_place)
+    return true if distinct_single_day_events?(incoming, stored)
+
     return false unless incoming_place != stored_place && [incoming_place, stored_place].all? { |place| SEPARATE_VENUES.include?(place) }
     return false if stored[:category].empty? || Ocr::Places.folded_key(incoming[:category]) == Ocr::Places.folded_key(stored[:category])
     organizer = Ocr::Places.folded_key(incoming[:organizer])
@@ -88,13 +93,28 @@ class EventDuplicateCheck
     !shared_details?(incoming, stored) && distinct_titles?(incoming, stored)
   end
 
+  def distinct_single_day_events?(incoming, stored)
+    events = [incoming, stored]
+    return false unless events.all? { |event| event[:start_date] == event[:end_date] && CLOCK_TIME.match?(event[:start_time]) }
+
+    # A later start can belong to the earlier programme when the advertised times overlap.
+    earlier, later = events.sort_by { |event| event[:start_time] }
+    return false if CLOCK_TIME.match?(earlier[:end_time]) && later[:start_time] < earlier[:end_time]
+
+    category, stored_category = events.map { |event| Ocr::Places.folded_key(event[:category]) }
+    return false unless category != stored_category && CATEGORY_KEYS.include?(category) && CATEGORY_KEYS.include?(stored_category)
+
+    distinct_organizers?(incoming, stored) && distinct_titles?(incoming, stored) &&
+      !shared_details?(incoming, stored, description_containment: true, embedded_links: true)
+  end
+
   def distinct_crossing?(incoming, stored)
     earlier, later = [incoming, stored].sort_by { |event| event[:start_date] }
     return false unless earlier[:start_date] < later[:start_date] &&
       later[:start_date] < earlier[:end_date] && earlier[:end_date] < later[:end_date]
 
     distinct_organizers?(incoming, stored) &&
-      !shared_details?(incoming, stored, crossing: true) && distinct_titles?(incoming, stored, crossing: true)
+      !shared_details?(incoming, stored, description_containment: true) && distinct_titles?(incoming, stored, crossing: true)
   end
 
   def distinct_organizers?(incoming, stored)
@@ -106,16 +126,16 @@ class EventDuplicateCheck
     words.any? && stored_words.any? && (words & stored_words).empty?
   end
 
-  def shared_details?(incoming, stored, crossing: false)
+  def shared_details?(incoming, stored, description_containment: false, embedded_links: false)
     return true if %i[description start_time contact_email].any? { |field| same_known_value?(incoming, stored, field) }
 
     phone = review_phone(incoming[:contact_tel])
     return true if !phone.empty? && phone == review_phone(stored[:contact_tel])
-    return true if (review_links(incoming) & review_links(stored)).any?
+    return true if (review_links(incoming, embedded_links: embedded_links) & review_links(stored, embedded_links: embedded_links)).any?
 
     description, stored_description = [incoming, stored].map { |event| review_description(event[:description]) }
     return false if description.empty? || stored_description.empty?
-    return description == stored_description unless crossing
+    return description == stored_description unless description_containment
 
     text = " #{description.join(" ")} "
     stored_text = " #{stored_description.join(" ")} "
@@ -142,8 +162,10 @@ class EventDuplicateCheck
     (title.split & stored_title.split).none? { |word| word.size >= 4 }
   end
 
-  def review_links(event)
-    event.values_at(*LINK_FIELDS).reject(&:empty?).map { |link| review_url(link) }
+  def review_links(event, embedded_links:)
+    links = event.values_at(*LINK_FIELDS).reject(&:empty?)
+    links.concat(event[:description].scan(%r{https?://[^\s<>]+}i).map { |link| link.sub(/[.,;!?)\]]+\z/, "") }) if embedded_links
+    links.map { |link| review_url(link) }
   end
 
   def review_url(link)

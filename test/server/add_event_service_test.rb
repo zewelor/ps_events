@@ -352,6 +352,78 @@ class AddEventServiceTest < Minitest::Test
     assert_equal 1, @sheets.reads.count("Approved!A:S")
   end
 
+  def test_camara_batch_saves_both_december_12_events_in_either_order
+    camara_december_events.permutation.each do |batch|
+      setup
+      results = save_batch(batch)
+
+      assert_equal %w[added added], results.map { |result| result[:status] }, batch.map { |event| event[:name] }.join(", ")
+      assert_equal batch.map { |event| event[:name] }, @sheets.rows.map { |row| row.fetch(@sheets.headers.index("name")) }
+      assert_equal %w[skipped skipped], save_batch(batch).map { |result| result[:status] }
+      assert_equal 2, @sheets.rows.size
+    end
+  end
+
+  def test_camara_concert_time_and_contos_description_changes_still_reach_review
+    run, concert = camara_december_events
+    contos = {name: "Contos de Natal", start_date: "9/12/2026", start_time: "18:00",
+              location: "Biblioteca Municipal do Porto Santo", category: "Comunidade & Cultura",
+              description: "Sessão de leitura e partilha de valores e histórias de Natal para adultos e crianças."}
+    save_batch([run, concert, contos])
+
+    results = save_batch([concert.merge(start_time: "21:00"), contos.merge(description: "Sessão de leitura de contos de Natal.")])
+
+    assert_equal %w[conflict conflict], results.map { |result| result[:status] }
+    assert_equal [["Concerto de Natal"], ["Contos de Natal"]],
+      results.map { |result| result[:candidates].map { |candidate| candidate[:event][:name] } }
+    assert_equal 3, @sheets.rows.size
+  end
+
+  def test_single_day_exception_requires_distinct_evidence
+    run, concert = camara_december_events
+    link = "https://example.org/programa"
+    {
+      missing_time: [run.except(:start_time), concert],
+      same_time: [run, concert.merge(start_time: run[:start_time])],
+      missing_organizer: [run, concert.except(:organizer)],
+      same_category: [run, concert.merge(category: run[:category])],
+      related_organizer: [run, concert.merge(organizer: "BRGYM Porto Santo")],
+      alternate_title: [concert.merge(name: "Natal em Concerto", description: "Espetáculo com três grupos corais."),
+        concert.merge(start_time: "21:00", category: "Comunidade & Cultura", organizer: "Casa do Povo de São Martinho")],
+      programme: [run.merge(name: "Programa cultural", description: "Atividades durante todo o dia. Às 20:00, Concerto de Natal."), concert],
+      timed_programme: [run.merge(name: "Programa cultural", start_time: "19:00", end_time: "22:00", location: concert[:location],
+        description: "Atividades no adro e atuação dos grupos corais às 20h.", category: "Comunidade & Cultura"), concert],
+      reused_description: [run.merge(description: "Nova hora. #{concert[:description]}"), concert],
+      shared_contact: [run.merge(contact_tel: "+351 291 985 289"), concert.merge(contact_tel: "291-985-289")],
+      shared_link: [run.merge(event_link1: link), concert.merge(event_link2: link)],
+      link_in_description: [run.merge(description: "Inscrições (#{link})."), concert.merge(event_link1: link)],
+      multiday: [run, concert.merge(end_date: "13/12/2026")]
+    }.each do |scenario, batch|
+      setup
+
+      assert_equal %w[added conflict], save_batch(batch).map { |result| result[:status] }, scenario
+      assert_equal 1, @sheets.rows.size, scenario
+    end
+  end
+
+  def save_batch(events)
+    service = AddEventService.new(google_sheets: @sheets, spreadsheet_id: "test-sheet", events_range: "Events!A:S")
+    results = nil
+    capture_io { results = service.add_events(events, submitter_email: "test@example.com", image_path: "camara.webp") }
+    results
+  end
+
+  def camara_december_events
+    [
+      {name: "Move & Brunch", start_date: "12/12/2026", start_time: "09:30",
+       description: "Corrida de 5 km acompanhada por DJ, com opção de pilates e brunch após o desporto. Inscrição necessária.",
+       category: "Desporto", organizer: "BRGYM"},
+      {name: "Concerto de Natal", start_date: "12/12/2026", start_time: "20:00", location: "Igreja Matriz",
+       description: "Atuação do Coro Infantojuvenil, Coro do Centro Comunitário e Grupo Coral da Casa do Povo de São Martinho.",
+       category: "Música", organizer: "Junta de Freguesia do Porto Santo"}
+    ]
+  end
+
   def test_overlapping_events_without_venues_do_not_share_a_known_place
     first = @event.except(:location).merge(start_date: "01/11/2026", end_date: "03/11/2026")
     second = first.merge(name: "Outro evento", start_date: "02/11/2026")
