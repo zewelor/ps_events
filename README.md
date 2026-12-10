@@ -145,17 +145,24 @@ no automatic correction or merge of an existing row.
 Potential matches return HTTP 409 and `status: "needs_review"`. Both endpoints
 return `counts: {added, skipped, conflicted}` and per-event `results`. Conflicts
 include the submitted `event`, candidate `event` data, `reference`, `differences`
-and a `fingerprint`. Same-day submissions normally reach review. Automatic admission requires
-two separate sites from a short list (town hall auditorium, municipal library,
-Navigator hotel and golf course), different categories, and no matching signal
-in the titles, descriptions, organizer, start time, contacts or links. Other
-catalogue entries can describe overlapping places such as a room and its building.
-For different start dates, overlapping events at the same venue (including its
-aliases) normally reach review. A separately named event can be added when
-the later event starts before the earlier event’s last day and ends after it,
-both organizers are identified and distinct, and the details give no indication
-of a correction. A session
-entirely within a programme still reaches review.
+and a `fingerprint`. After checking for already covered content across the
+snapshot, the duplicate check compares events that start on the same date or
+overlap at the same venue, including known venue aliases. Related titles,
+mentions in descriptions, reused descriptions, shared organizers, start times,
+contacts or links send the pair to review. Links in descriptions are compared
+alongside link fields, with URL path case preserved.
+
+Without a matching signal, automatic admission is possible in three cases.
+
+- Two single-day events on the same date have different known start times,
+  categories and organizers. If the earlier end time is known, the later event
+  must start at or after it.
+- Two events start on the same date in different categories at separate sites
+  from the short list (town hall auditorium, municipal library, Navigator hotel
+  and golf course).
+- Two events with different start dates share a venue and have different known
+  organizers. The later event starts before the earlier event’s last day and
+  ends after it. Sessions wholly within a programme require review.
 
 The form preserves its data, shows the submitted and stored values for every
 differing field, and offers **Não guardar esta submissão** (no changes saved) or

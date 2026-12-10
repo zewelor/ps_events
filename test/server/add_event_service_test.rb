@@ -110,10 +110,17 @@ class AddEventServiceTest < Minitest::Test
     conflict = save(later)
     save(later, distinct_from: conflict[:candidates].map { |candidate| candidate[:fingerprint] })
 
-    result = save(@event.merge(start_time: "", end_time: ""))
+    incoming = @event.merge(start_time: "", end_time: "")
+    result = save(incoming)
 
     assert_equal "conflict", result[:status]
-    assert_equal 2, result[:candidates].size
+    first, second = result[:candidates]
+    assert_equal ["Events!A2:S2", "Events!A3:S3"], result[:candidates].map { |candidate| candidate[:reference] }
+
+    pending = save(incoming, distinct_from: [first[:fingerprint]])
+
+    assert_equal "conflict", pending[:status]
+    assert_equal [second], pending[:candidates]
     assert_equal 2, @sheets.rows.size
   end
 
@@ -364,6 +371,28 @@ class AddEventServiceTest < Minitest::Test
     end
   end
 
+  def test_programme_and_concert_at_distinct_venues_conflict_with_a_shared_link
+    _, concert = camara_december_events
+    link = "https://example.org/programa/natal"
+    programme = {
+      name: "Programa cultural", start_date: concert[:start_date], start_time: "19:00", end_time: "22:00",
+      location: "Biblioteca Municipal", category: "Comunidade & Cultura",
+      description: "Atividades no adro. Consulte (#{link})."
+    }
+    concert = concert.merge(location: "Auditório da Câmara Municipal", event_link1: link)
+
+    [programme, concert].permutation.each do |batch|
+      setup
+      first, second = save_batch(batch)
+
+      assert_equal "added", first[:status]
+      assert_equal "conflict", second[:status], batch.map { |event| event[:name] }.join(", ")
+      assert_equal [[first[:range], batch.first[:name]]],
+        second[:candidates].map { |candidate| [candidate[:reference], candidate[:event][:name]] }
+      assert_equal 1, @sheets.rows.size
+    end
+  end
+
   def test_camara_concert_time_and_contos_description_changes_still_reach_review
     run, concert = camara_december_events
     contos = {name: "Contos de Natal", start_date: "9/12/2026", start_time: "18:00",
@@ -401,7 +430,10 @@ class AddEventServiceTest < Minitest::Test
     }.each do |scenario, batch|
       setup
 
-      assert_equal %w[added conflict], save_batch(batch).map { |result| result[:status] }, scenario
+      first, second = save_batch(batch)
+
+      assert_equal %w[added conflict], [first[:status], second[:status]], scenario
+      assert_equal [first[:range]], second[:candidates].map { |candidate| candidate[:reference] }, scenario
       assert_equal 1, @sheets.rows.size, scenario
     end
   end
@@ -485,6 +517,7 @@ class AddEventServiceTest < Minitest::Test
     result = save(@event.merge(location: "Outro local"), distinct_from: conflict[:candidates].map { |candidate| candidate[:fingerprint] })
 
     assert_equal "conflict", result[:status]
+    assert_equal ["Events!A2:S2"], result[:candidates].map { |candidate| candidate[:reference] }
     assert_equal 1, @sheets.rows.size
   end
 

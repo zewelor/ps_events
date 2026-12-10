@@ -43,21 +43,10 @@ class EventDuplicateCheck
     equivalent = @records.find { |record| covered?(incoming, record[:canonical]) }
     return {status: "skipped", existing_row: equivalent[:reference]} if equivalent
 
-    incoming_place = known_place(incoming)
     candidates = @records.filter_map do |record|
       stored = record[:canonical]
-      same_day = incoming[:start_date] == stored[:start_date]
-      overlapping = incoming[:start_date] <= stored[:end_date] && stored[:start_date] <= incoming[:end_date]
-      next unless same_day || overlapping
-
-      stored_place = known_place(stored)
-      candidate = if same_day
-        !distinct_same_day?(incoming, stored, incoming_place, stored_place)
-      else
-        same_known_value?(incoming, stored, :location) || (incoming_place && incoming_place == stored_place)
-      end
-      next unless candidate
-      next if !same_day && distinct_crossing?(incoming, stored)
+      next unless within_review_window?(incoming, stored)
+      next if !related?(incoming, stored) && independent?(incoming, stored)
 
       fingerprint = Digest::SHA256.hexdigest(JSON.generate([incoming, stored, record[:reference]]))
       next if distinct_from.include?(fingerprint)
@@ -82,15 +71,28 @@ class EventDuplicateCheck
     Ocr::Places.alias_map_folded[Ocr::Places.folded_key(event[:location])]
   end
 
-  def distinct_same_day?(incoming, stored, incoming_place, stored_place)
-    return true if distinct_single_day_events?(incoming, stored)
+  def within_review_window?(incoming, stored)
+    return true if incoming[:start_date] == stored[:start_date]
+    return false if incoming[:start_date] > stored[:end_date] || stored[:start_date] > incoming[:end_date]
 
-    return false unless incoming_place != stored_place && [incoming_place, stored_place].all? { |place| SEPARATE_VENUES.include?(place) }
-    return false if stored[:category].empty? || Ocr::Places.folded_key(incoming[:category]) == Ocr::Places.folded_key(stored[:category])
-    organizer = Ocr::Places.folded_key(incoming[:organizer])
-    return false if same_known_value?(incoming, stored, :organizer) || (!organizer.empty? && organizer == Ocr::Places.folded_key(stored[:organizer]))
+    place = known_place(incoming)
+    same_known_value?(incoming, stored, :location) || (place && place == known_place(stored))
+  end
 
-    !shared_details?(incoming, stored) && distinct_titles?(incoming, stored)
+  def independent?(incoming, stored)
+    if incoming[:start_date] == stored[:start_date]
+      distinct_single_day_events?(incoming, stored) || distinct_venues?(incoming, stored)
+    else
+      distinct_crossing?(incoming, stored)
+    end
+  end
+
+  def distinct_venues?(incoming, stored)
+    places = [incoming, stored].map { |event| known_place(event) }
+    return false unless places.first != places.last && places.all? { |place| SEPARATE_VENUES.include?(place) }
+
+    categories = [incoming, stored].map { |event| Ocr::Places.folded_key(event[:category]) }
+    categories.none?(&:empty?) && categories.first != categories.last
   end
 
   def distinct_single_day_events?(incoming, stored)
@@ -99,13 +101,13 @@ class EventDuplicateCheck
 
     # A later start can belong to the earlier programme when the advertised times overlap.
     earlier, later = events.sort_by { |event| event[:start_time] }
+    return false if earlier[:start_time] == later[:start_time]
     return false if CLOCK_TIME.match?(earlier[:end_time]) && later[:start_time] < earlier[:end_time]
 
     category, stored_category = events.map { |event| Ocr::Places.folded_key(event[:category]) }
     return false unless category != stored_category && CATEGORY_KEYS.include?(category) && CATEGORY_KEYS.include?(stored_category)
 
-    distinct_organizers?(incoming, stored) && distinct_titles?(incoming, stored) &&
-      !shared_details?(incoming, stored, description_containment: true, embedded_links: true)
+    distinct_organizers?(incoming, stored)
   end
 
   def distinct_crossing?(incoming, stored)
@@ -113,8 +115,7 @@ class EventDuplicateCheck
     return false unless earlier[:start_date] < later[:start_date] &&
       later[:start_date] < earlier[:end_date] && earlier[:end_date] < later[:end_date]
 
-    distinct_organizers?(incoming, stored) &&
-      !shared_details?(incoming, stored, description_containment: true) && distinct_titles?(incoming, stored, crossing: true)
+    distinct_organizers?(incoming, stored)
   end
 
   def distinct_organizers?(incoming, stored)
@@ -122,49 +123,49 @@ class EventDuplicateCheck
     return false if [organizer, stored_organizer].any? { |name| Ocr::Places::PLACEHOLDERS.include?(name) }
     return false if organizer.include?(stored_organizer) || stored_organizer.include?(organizer)
 
+    # Shared words leave the organizers uncertain, as with unrelated local names containing "Porto Santo".
     words, stored_words = [organizer, stored_organizer].map { |name| name.scan(/\b[a-z]{4,}\b/) }
     words.any? && stored_words.any? && (words & stored_words).empty?
   end
 
-  def shared_details?(incoming, stored, description_containment: false, embedded_links: false)
-    return true if %i[description start_time contact_email].any? { |field| same_known_value?(incoming, stored, field) }
+  def related?(incoming, stored)
+    return true if related_titles?(incoming, stored)
+    return true if %i[description start_time contact_email organizer].any? { |field| same_known_value?(incoming, stored, field) }
+
+    organizer, stored_organizer = [incoming, stored].map { |event| Ocr::Places.folded_key(event[:organizer]) }
+    return true if !organizer.empty? && organizer == stored_organizer
 
     phone = review_phone(incoming[:contact_tel])
     return true if !phone.empty? && phone == review_phone(stored[:contact_tel])
-    return true if (review_links(incoming, embedded_links: embedded_links) & review_links(stored, embedded_links: embedded_links)).any?
+    return true if (review_links(incoming) & review_links(stored)).any?
 
     description, stored_description = [incoming, stored].map { |event| review_description(event[:description]) }
     return false if description.empty? || stored_description.empty?
-    return description == stored_description unless description_containment
 
     text = " #{description.join(" ")} "
     stored_text = " #{stored_description.join(" ")} "
     text.include?(stored_text) || stored_text.include?(text)
   end
 
-  def distinct_titles?(incoming, stored, crossing: false)
+  def related_titles?(incoming, stored)
     # Shared title words can identify a correction; a programme may name its item only in the description.
     title = Ocr::Places.folded_key(incoming[:name])
     stored_title = Ocr::Places.folded_key(stored[:name])
-    return false if title.empty? || stored_title.empty? || title == stored_title
-    return false if Ocr::Places.folded_key(stored[:description]).include?(title) ||
+    return true if title.empty? || stored_title.empty? || title == stored_title
+    return true if Ocr::Places.folded_key(stored[:description]).include?(title) ||
       Ocr::Places.folded_key(incoming[:description]).include?(stored_title)
 
-    if crossing
-      return false if title == "exposicao" || stored_title == "exposicao"
-      if title.start_with?("exposicao ") && stored_title.start_with?("exposicao ")
-        title = title.delete_prefix("exposicao ")
-        stored_title = stored_title.delete_prefix("exposicao ")
-      end
-      return (title.split & stored_title.split).empty?
+    if title.start_with?("exposicao ") && stored_title.start_with?("exposicao ")
+      # For exhibitions, the remaining words identify the subject, even when short (e.g. "Luz").
+      return (title.delete_prefix("exposicao ").split & stored_title.delete_prefix("exposicao ").split).any?
     end
 
-    (title.split & stored_title.split).none? { |word| word.size >= 4 }
+    (title.split & stored_title.split).any? { |word| word.size >= 4 }
   end
 
-  def review_links(event, embedded_links:)
+  def review_links(event)
     links = event.values_at(*LINK_FIELDS).reject(&:empty?)
-    links.concat(event[:description].scan(%r{https?://[^\s<>]+}i).map { |link| link.sub(/[.,;!?)\]]+\z/, "") }) if embedded_links
+    links.concat(event[:description].scan(%r{https?://[^\s<>]+}i).map { |link| link.sub(/[.,;!?)\]]+\z/, "") })
     links.map { |link| review_url(link) }
   end
 
