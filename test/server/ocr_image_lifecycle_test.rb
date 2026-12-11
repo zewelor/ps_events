@@ -46,7 +46,7 @@ class OcrImageLifecycleTest < Minitest::Test
          contact_tel: nil, price_type: "Desconhecido", event_link1: nil, event_link2: nil,
          event_link3: nil, event_link4: nil, location_evidence: item[:location],
          location_source: "main_text", date_source: "main_text", time_source: "none",
-         price_source: "none", review_reason: "none", review_detail: nil}.merge(item)
+         programme_entry: nil, price_source: "none", review_reason: "none", review_detail: nil}.merge(item)
       end
       result = {panels: [{panel_id: 1, panel_review_reason: "none", panel_review_detail: nil, candidates: candidates}]}
     end
@@ -91,6 +91,229 @@ class OcrImageLifecycleTest < Minitest::Test
     refute_empty @paths
     @paths.each { |path| refute File.exist?(path), "Processed image leaked: #{path}" }
     assert File.file?(@source), "The source image must not be removed"
+  end
+
+  def christmas_flyer
+    JSON.parse(File.read(File.join(__dir__, "../fixtures/christmas_flyer_reader.json")), symbolize_names: true)
+  end
+
+  def test_christmas_flyer_saves_both_programme_entries_with_a_shared_choir
+    stub_openai_analysis(christmas_flyer)
+
+    body = submit(provider: true)
+
+    assert_equal 200, last_response.status, body.fetch("results").map { |result| result.fetch("status") }.inspect
+    assert_equal %w[added added], body.fetch("results").map { |result| result.fetch("status") }
+    assert_equal [["Missa", "19:00"], ["Concerto de Natal", "20:00"]],
+      app.settings.event_store.rows.map { |row| row.values_at(2, 4) }
+  end
+
+  def test_reversed_christmas_flyer_saves_both_entries_with_one_image_and_skips_a_repeat
+    flyer = christmas_flyer
+    candidates = flyer.fetch(:panels).first.fetch(:candidates)
+    mass, concert = candidates
+    mass[:programme_entry][:line] = "Missa — 19h"
+    concert[:programme_entry][:line] = "Concerto de Natal: 20h00"
+    candidates.reverse!
+    stub_openai_analysis(flyer)
+
+    first = submit(provider: true)
+    assert_equal 200, last_response.status
+    assert_equal %w[added added], first.fetch("results").map { |result| result.fetch("status") }
+    rows = app.settings.event_store.rows.map(&:dup)
+    assert_equal [["Concerto de Natal", first.fetch("image_ref")], ["Missa", first.fetch("image_ref")]],
+      rows.map { |row| row.values_at(2, 14) }
+
+    retry_body = submit(provider: true)
+    assert_equal 200, last_response.status
+    assert_equal %w[skipped skipped], retry_body.fetch("results").map { |result| result.fetch("status") }
+    assert_equal first.fetch("results").map { |result| result.fetch("range") },
+      retry_body.fetch("results").map { |result| result.fetch("existing_row") }
+    assert_equal rows, app.settings.event_store.rows
+    assert_cleaned
+  end
+
+  def test_existing_mass_keeps_its_description_and_only_the_concert_is_added
+    flyer = christmas_flyer
+    mass = flyer[:panels].first[:candidates].first
+    store = app.settings.event_store
+    mass_ref = store.seed(mass.merge(description: "Missa celebrada pelo Grupo Coral da Casa do Povo de São Martinho."))
+    original_mass = store.rows.first.dup
+    stub_openai_analysis(flyer)
+
+    body = submit(provider: true)
+
+    assert_equal 409, last_response.status
+    conflict, added = body.fetch("results")
+    assert_equal ["conflict", "added"], [conflict.fetch("status"), added.fetch("status")]
+    assert_equal [[mass_ref, ["description"]]], conflict.fetch("candidates").map { |candidate| candidate.values_at("reference", "differences") }
+    assert_equal ["Concerto de Natal", "20:00"], store.rows.last.values_at(2, 4)
+    assert_equal original_mass, store.rows.first
+    assert_equal 2, store.rows.size
+  end
+
+  def test_christmas_flyer_requires_unique_entries_with_printed_start_times
+    [
+      ->(candidates) { candidates.first[:time_source] = "banner" },
+      ->(candidates) { candidates.first[:programme_entry][:line] = "19h30 — Missa" },
+      ->(candidates) { candidates << candidates.first.dup },
+      ->(candidates) { candidates << candidates.first.merge(time_source: "banner") },
+      ->(candidates) { candidates << candidates.first.merge(end_time: "20:30") },
+      ->(candidates) { candidates << candidates.first.merge(category: "Arte") },
+      ->(candidates) { candidates << candidates.first.merge(review_reason: "conflicting_main_text") },
+      ->(candidates) { candidates << candidates.first.merge(start_time: "19:30") },
+      ->(candidates) { candidates << candidates.first.merge(name: "Celebração paroquial", review_reason: "conflicting_main_text") },
+      ->(candidates) {
+        candidates << candidates.first.merge(name: "Celebração paroquial", review_reason: "conflicting_main_text",
+          programme_entry: {line: "19h — Missa", details: nil})
+      }
+    ].each do |change|
+      flyer = christmas_flyer
+      mass = flyer[:panels].first[:candidates].first
+      store = MemoryEventStore.new
+      app.set :event_store, store
+      mass_ref = store.seed(mass)
+      change.call(flyer[:panels].first[:candidates])
+      stub_openai_analysis(flyer)
+
+      body = submit(provider: true)
+
+      assert_equal 409, last_response.status
+      concert = body.fetch("results").fetch(1)
+      assert_equal "conflict", concert.fetch("status")
+      assert_equal [mass_ref], concert.fetch("candidates").map { |candidate| candidate.fetch("reference") }
+      assert_equal 1, store.rows.size
+    end
+  end
+
+  def test_christmas_programme_evidence_leaves_another_candidate_in_review
+    flyer = christmas_flyer
+    mass = flyer[:panels].first[:candidates].first
+    store = app.settings.event_store
+    store.seed(mass)
+    programme_ref = store.seed(mass.merge(name: "Celebrações da paróquia",
+      description: "Liturgia seguida de atuação de três coros."))
+    stub_openai_analysis(flyer)
+
+    body = submit(provider: true)
+
+    assert_equal 409, last_response.status
+    skipped, conflict = body.fetch("results")
+    assert_equal ["skipped", "conflict"], [skipped.fetch("status"), conflict.fetch("status")]
+    assert_equal [programme_ref], conflict.fetch("candidates").map { |candidate| candidate.fetch("reference") }
+    assert_equal 2, store.rows.size
+  end
+
+  def test_a_programme_stored_under_the_mass_title_still_blocks_the_concert
+    flyer = christmas_flyer
+    mass = flyer[:panels].first[:candidates].first
+    store = app.settings.event_store
+    programme_ref = store.seed(mass.merge(description: "A celebração começa com a eucaristia, seguida de uma atuação musical de três coros."))
+    stub_openai_analysis(flyer)
+
+    body = submit(provider: true)
+
+    assert_equal 409, last_response.status
+    assert_equal %w[conflict conflict], body.fetch("results").map { |result| result.fetch("status") }
+    assert_equal [programme_ref], body.fetch("results").last.fetch("candidates").map { |candidate| candidate.fetch("reference") }
+    assert_equal 1, store.rows.size
+  end
+
+  def test_a_matching_ocr_description_of_the_whole_programme_still_blocks_the_concert
+    [nil, "20h00", "20:00", "20h"].each do |clock|
+      flyer = christmas_flyer
+      mass = flyer.fetch(:panels).first.fetch(:candidates).first
+      details = "celebrada pelo Grupo Coral da Casa do Povo de São Martinho, seguida de uma atuação musical de três coros"
+      details = "#{details} às #{clock}" if clock
+      mass[:description] = "Missa #{details}."
+      mass[:programme_entry][:details] = details if clock
+      store = MemoryEventStore.new
+      app.set :event_store, store
+      programme_ref = store.seed(mass)
+      stub_openai_analysis(flyer)
+
+      body = submit(provider: true)
+
+      assert_equal 409, last_response.status
+      assert_equal %w[skipped conflict], body.fetch("results").map { |result| result.fetch("status") }
+      assert_equal [programme_ref], body.fetch("results").last.fetch("candidates").map { |candidate| candidate.fetch("reference") }
+      assert_equal 1, store.rows.size
+    end
+  end
+
+  def test_a_programme_opening_time_is_not_a_separate_event_slot
+    flyer = christmas_flyer
+    programme, item = flyer.fetch(:panels).first.fetch(:candidates)
+    programme.merge!(name: "Celebrações da paróquia", programme_entry: nil,
+      description: "Abertura do programa às 19h00. A noite inclui uma atuação de três coros.")
+    item.merge!(name: "Encontro coral", programme_entry: {line: "20h00 — Encontro coral", details: "Atuação dos coros da ilha às 20h00."},
+      description: "Atuação dos coros da ilha às 20h00.")
+    store = app.settings.event_store
+    original = store.seed(programme)
+    stub_openai_analysis(flyer)
+
+    body = submit(provider: true)
+
+    assert_equal 409, last_response.status
+    assert_equal %w[skipped conflict], body.fetch("results").map { |result| result.fetch("status") }
+    assert_equal [original], body.fetch("results").last.fetch("candidates").map { |candidate| candidate.fetch("reference") }
+    assert_equal 1, store.rows.size
+  end
+
+  def test_a_quote_that_includes_the_other_printed_slot_cannot_clear_it
+    ["20h00 — Concerto de Natal", "Concerto de Natal", "20h00"].each do |other_heading|
+      flyer = christmas_flyer
+      mass, concert = flyer.fetch(:panels).first.fetch(:candidates)
+      mass[:programme_entry][:details] = [mass[:programme_entry][:details], other_heading, concert[:programme_entry][:details]].join("\n")
+      mass[:description] = "Missa celebrada pelo Grupo Coral da Casa do Povo de São Martinho e o Coro do Centro Comunitário do Porto Santo."
+      store = MemoryEventStore.new
+      app.set :event_store, store
+      programme_ref = store.seed(mass)
+      stub_openai_analysis(flyer)
+
+      body = submit(provider: true)
+
+      assert_equal 409, last_response.status
+      assert_equal %w[skipped conflict], body.fetch("results").map { |result| result.fetch("status") }
+      assert_equal [programme_ref], body.fetch("results").last.fetch("candidates").map { |candidate| candidate.fetch("reference") }
+      assert_equal 1, store.rows.size
+    end
+  end
+
+  def test_a_line_copied_from_the_other_slots_credits_cannot_clear_it
+    flyer = christmas_flyer
+    mass, concert = flyer.fetch(:panels).first.fetch(:candidates)
+    choir = concert[:programme_entry][:details].lines.last.strip
+    mass[:programme_entry][:details] = [mass[:programme_entry][:details], choir].join("\\n")
+    mass[:description] = "Missa celebrada pelo Grupo Coral da Casa do Povo de São Martinho e o #{choir}."
+    store = app.settings.event_store
+    programme_ref = store.seed(mass)
+    stub_openai_analysis(flyer)
+
+    body = submit(provider: true)
+
+    assert_equal 409, last_response.status
+    assert_equal %w[skipped conflict], body.fetch("results").map { |result| result.fetch("status") }
+    assert_equal [programme_ref], body.fetch("results").last.fetch("candidates").map { |candidate| candidate.fetch("reference") }
+    assert_equal 1, store.rows.size
+  end
+
+  def test_christmas_flyer_time_correction_still_points_to_the_existing_concert
+    flyer = christmas_flyer
+    concert = flyer[:panels].first[:candidates].last
+    store = app.settings.event_store
+    concert_ref = store.seed(concert)
+    concert[:start_time] = "21:00"
+    concert[:programme_entry][:line] = "21h00 — Concerto de Natal"
+    stub_openai_analysis(flyer)
+
+    body = submit(provider: true)
+
+    assert_equal 409, last_response.status
+    correction = body.fetch("results").last
+    assert_equal "conflict", correction.fetch("status")
+    assert_equal [[concert_ref, ["start_time"]]], correction.fetch("candidates").map { |candidate| candidate.values_at("reference", "differences") }
+    assert_equal ["20:00"], store.rows.map { |row| row.fetch(4) }
   end
 
   def test_ocr_reads_full_upload_while_publication_image_stays_small

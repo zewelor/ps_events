@@ -284,6 +284,7 @@ class OcrCliTest < Minitest::Test
         location_source: "main_text",
         date_source: "main_text",
         time_source: "main_text",
+        programme_entry: nil,
         price_source: "none",
         review_reason: "none",
         review_detail: nil,

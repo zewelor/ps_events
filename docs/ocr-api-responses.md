@@ -61,9 +61,17 @@ Przy braku sygnałów powiązania automatyczny zapis jest możliwy w trzech przy
 
 - Dwa jednodniowe wydarzenia tego samego dnia mają różne znane godziny
   rozpoczęcia i kategorie. Jeśli podano obu organizatorów, muszą być różni.
-  Można pominąć jednego organizatora, jeśli drugi jest znany. Jeżeli znamy
-  godzinę zakończenia wcześniejszego wydarzenia, późniejsze zaczyna się
-  najwcześniej o tej godzinie.
+  Można pominąć jednego organizatora, jeśli drugi jest znany. Przy obu pustych
+  polach i wspólnym miejscu OCR pozwala zapisać parę, gdy każdy wpis można
+  jednoznacznie przypisać do innej pozycji na przesłanym plakacie z nazwą
+  i godziną rozpoczęcia w jednym wierszu. Opis musi odpowiadać wydrukowanej
+  nazwie i tekstowi tej pozycji. Jeśli opis zgadza się z odczytem OCR, może
+  pomijać słowa lub dodawać wyrazy łączące, zachowując kolejność treści.
+  Kilka odczytów tej samej nazwy i godziny na plakacie, cały wiersz powtórzony
+  w obu cytatach lub wzmianka o nazwie albo godzinie drugiej pozycji w opisie
+  lub cytacie kierują parę do weryfikacji.
+  Jeżeli znamy godzinę zakończenia wcześniejszego wydarzenia, późniejsze
+  zaczyna się najwcześniej o tej godzinie.
 - Dwa wydarzenia zaczynają się tego samego dnia, mają różne kategorie i
   odbywają się w dwóch odrębnych miejscach z listy (audytorium urzędu,
   biblioteka miejska, hotel Navigator i pole golfowe).

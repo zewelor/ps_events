@@ -26,7 +26,7 @@ class OcrSourceWorkflowTest < Minitest::Test
       organizer: nil, contact_email: nil, contact_tel: nil, price_type: "Desconhecido",
       event_link1: nil, event_link2: nil, event_link3: nil, event_link4: nil,
       location_evidence: "Biblioteca Municipal", location_source: "main_text", date_source: "main_text",
-      time_source: "none", price_source: "none", review_reason: "none", review_detail: nil
+      time_source: "none", programme_entry: nil, price_source: "none", review_reason: "none", review_detail: nil
     }.merge(overrides)
   end
 

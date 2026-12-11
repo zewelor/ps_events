@@ -168,8 +168,16 @@ Without a matching signal, automatic admission is possible in three cases.
 
 - Two single-day events on the same date have different known start times and
   categories. Their organizers must be distinct when both are given. One may
-  be omitted if the other identifies an organizer. If the earlier end time is
-  known, the later event must start at or after it.
+  be omitted if the other identifies an organizer. With both organizers empty
+  and the same venue, an OCR submission can save the pair when each record
+  matches a different entry whose title and start time share an explicit line
+  on the submitted poster. The description must match the entry's printed
+  title and supporting text. A matching OCR summary may omit words or add
+  connective wording while preserving their order. Competing readings of the
+  same printed slot, a complete line repeated in both quotes, or a reference to
+  the other slot's title or start time in the description or quoted text require
+  review. If the earlier end time is known,
+  the later event must start at or after it.
 - Two events start on the same date in different categories at separate sites
   from the short list (town hall auditorium, municipal library, Navigator hotel
   and golf course).

@@ -52,6 +52,13 @@ module Ocr
         supported occurrence. Use review when a necessary fact is unresolved or the remaining \
         facts conflict. Preserve other supported occurrences.
 
+        For programme_entry, copy the exact printed line pairing the start time with the title \
+        of this standalone item. Copy supporting text into details only when it is printed \
+        directly below the line and belongs solely to that item. Leave programme_entry null \
+        for an umbrella heading, an opening time for the whole programme, linked segments \
+        or when the title and time are not printed together on one line. Do not construct \
+        a line from separate text blocks or use the additional text for this evidence.
+
         Write a supported concise description and a category from the allowed schema. Keep unknown \
         optional facts null; set price_type=Desconhecido when admission is not specified. Service \
         charges alone do not establish admission. Never invent a contact or age restriction. When \

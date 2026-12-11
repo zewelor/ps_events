@@ -21,6 +21,12 @@ module Ocr
     REQUIRED_FIELDS = (EventValidation::SCHEMA.fetch("required") - ["responsibility_agreement"]).map(&:to_sym).freeze
     NON_VENUE_SOURCES = %w[organizer_only booking_only sponsor_only inset none].freeze
     VALID_PANEL_REVIEW_REASONS = %w[none illegible_panel conflicting_main_text insufficient_information].freeze
+    PROGRAMME_TIME = /(?<hour>\d{1,2})(?:h(?<h_minutes>[0-5]\d)?|:(?<colon_minutes>[0-5]\d))/i
+    PROGRAMME_SEPARATOR = /(?:[[:blank:]]*[-–—:][[:blank:]]*|[[:blank:]]+)/
+    PROGRAMME_LINES = [
+      /\A#{PROGRAMME_TIME}#{PROGRAMME_SEPARATOR}(?<title>.+)\z/,
+      /\A(?<title>.+?)#{PROGRAMME_SEPARATOR}#{PROGRAMME_TIME}\z/
+    ].freeze
 
     module_function
 
@@ -28,6 +34,7 @@ module Ocr
       validate_panel_coverage!(panels_data, panel_ids)
 
       events = []
+      source_programme = []
       review_items = []
       uncertain_fields_by_index = {}
       panel_summaries = []
@@ -37,6 +44,11 @@ module Ocr
         panel_reason = panel.fetch("panel_review_reason")
         panel_detail = Places.clean_visible_text(panel["panel_review_detail"])
         candidates = panel.fetch("candidates")
+        # A reviewed candidate can still be a competing reading of the same printed slot.
+        programme_claims = candidates.grep(Hash).flat_map do |candidate|
+          claim = programme_slot(candidate["name"], candidate["start_time"])
+          [claim, *quoted_programme_slots(candidate["programme_entry"])].uniq
+        end.tally
 
         panel_ready = 0
         panel_reviewed = 0
@@ -54,6 +66,9 @@ module Ocr
             uncertain_fields = outcome.fetch(:uncertain_fields)
             uncertain_fields_by_index[events.length] = uncertain_fields unless uncertain_fields.empty?
             events << outcome[:event]
+            if outcome[:printed_entry] && programme_claims[programme_slot(raw_candidate["name"], raw_candidate["start_time"])] == 1
+              source_programme << {event: outcome[:event], printed_entry: outcome[:printed_entry]}
+            end
             panel_ready += 1
           else
             review_items << outcome[:review_item]
@@ -83,7 +98,8 @@ module Ocr
         }
       end
 
-      {events: events, review_items: review_items, uncertain_fields_by_index: uncertain_fields_by_index, panels: panel_summaries}
+      {events: events, source_programme: source_programme, review_items: review_items,
+       uncertain_fields_by_index: uncertain_fields_by_index, panels: panel_summaries}
     end
 
     def validate_panel_coverage!(panels_data, panel_ids)
@@ -145,7 +161,11 @@ module Ocr
 
       unless block_reason
         validation = EventValidation.call(candidate.compact_blank.merge(responsibility_agreement: "on"))
-        return {type: :event, event: validation.to_h, uncertain_fields: uncertain_fields} if validation.success?
+        if validation.success?
+          printed_entry = printed_programme_entry(raw["programme_entry"], candidate, sources) if review_reason == "none"
+          return {type: :event, event: validation.to_h, uncertain_fields: uncertain_fields,
+                  printed_entry: printed_entry}
+        end
 
         block_reason = "invalid_event_fields"
         review_detail = "Alguns dados do evento são inválidos."
@@ -188,6 +208,30 @@ module Ocr
         candidate[:price_type] = "Desconhecido"
       end
       candidate
+    end
+
+    def printed_programme_entry(entry, candidate, sources)
+      return unless entry && sources[:time_source] == "main_text" && candidate[:location].present? &&
+        sources.values_at(:date_source, :location_source).all? { |source| %w[main_text banner].include?(source) }
+
+      entry if quoted_programme_slots(entry).include?(programme_slot(candidate[:name], candidate[:start_time]))
+    end
+
+    def quoted_programme_slots(entry)
+      return [] unless entry
+
+      text = entry.fetch("line").strip
+      PROGRAMME_LINES.filter_map do |pattern|
+        line = pattern.match(text)
+        if line
+          minutes = line[:h_minutes] || line[:colon_minutes] || "00"
+          programme_slot(line[:title], "#{line[:hour].rjust(2, "0")}:#{minutes}")
+        end
+      end
+    end
+
+    def programme_slot(title, start_time)
+      [Places.clean_visible_text(title)&.downcase, Places.clean_visible_text(start_time)]
     end
 
     def conflicting_venue_evidence?(location, location_evidence)

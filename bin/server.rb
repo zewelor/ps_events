@@ -147,8 +147,8 @@ helpers do
     EventValidation.call(fields)
   end
 
-  def add_event_service
-    AddEventService.new(store: settings.event_store)
+  def add_event_service(source_programme: [])
+    AddEventService.new(store: settings.event_store, source_programme: source_programme)
   end
 
   def read_ocr(upload_path, additional_text:, api_bearer:)
@@ -162,7 +162,7 @@ helpers do
     raise "Invalid OCR review list" unless review_items.is_a?(Array)
     raise "Invalid OCR uncertain fields" unless uncertain_fields_by_index.is_a?(Hash)
 
-    [events, review_items, uncertain_fields_by_index]
+    [events, review_items, uncertain_fields_by_index, analysis.fetch(:source_programme, [])]
   end
 
   def ingestion_response(results, events: nil, event: nil, failed: false, image_ref: nil, review_items: [])
@@ -317,7 +317,7 @@ post "/events_ocr" do
     image_ref = File.basename(image_path, ".webp") if use_image && !image_path.empty?
     begin
       # The WebP above is for publication; OCR must retain the upload's fine text.
-      events, review_items, uncertain_fields_by_index = read_ocr(upload.fetch(:tempfile).path, additional_text: additional_text, api_bearer: api_bearer)
+      events, review_items, uncertain_fields_by_index, source_programme = read_ocr(upload.fetch(:tempfile).path, additional_text: additional_text, api_bearer: api_bearer)
 
       if events.empty? && !review_items.empty?
         return json_response({status: "error", error_code: "ocr_review_required",
@@ -342,7 +342,7 @@ post "/events_ocr" do
     end
 
     ocr_submitter_email = user_email.sub("@", "+ocr@")
-    service = add_event_service
+    service = add_event_service(source_programme: source_programme)
     pp events
     image_uploaded = false
     results = service.add_events(events, submitter_email: ocr_submitter_email, image_path: use_image ? image_path : "") do

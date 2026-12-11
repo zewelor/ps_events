@@ -1,0 +1,69 @@
+{
+  "panels": [
+    {
+      "panel_id": 1,
+      "panel_review_reason": "none",
+      "panel_review_detail": null,
+      "candidates": [
+        {
+          "name": "Missa",
+          "start_date": "12/12/2026",
+          "start_time": "19:00",
+          "end_date": null,
+          "end_time": null,
+          "location": "Igreja de Nossa Senhora da Piedade",
+          "description": "Missa com o Grupo Coral da Casa do Povo de São Martinho.",
+          "category": "Comunidade & Cultura",
+          "organizer": null,
+          "contact_email": null,
+          "contact_tel": null,
+          "price_type": "Desconhecido",
+          "event_link1": null,
+          "event_link2": null,
+          "event_link3": null,
+          "event_link4": null,
+          "location_evidence": "Igreja de Nossa Senhora da Piedade",
+          "location_source": "main_text",
+          "date_source": "main_text",
+          "time_source": "main_text",
+          "price_source": "none",
+          "review_reason": "none",
+          "review_detail": null,
+          "programme_entry": {
+            "line": "19h00 — Missa",
+            "details": "(celebrada pelo Grupo Coral da Casa do Povo de São Martinho)"
+          }
+        },
+        {
+          "name": "Concerto de Natal",
+          "start_date": "12/12/2026",
+          "start_time": "20:00",
+          "end_date": null,
+          "end_time": null,
+          "location": "Igreja de Nossa Senhora da Piedade",
+          "description": "Com o Coro Infantojuvenil da Freguesia do Porto Santo, o Grupo Coral da Casa do Povo de São Martinho e o Coro do Centro Comunitário do Porto Santo.",
+          "category": "Música",
+          "organizer": null,
+          "contact_email": null,
+          "contact_tel": null,
+          "price_type": "Desconhecido",
+          "event_link1": null,
+          "event_link2": null,
+          "event_link3": null,
+          "event_link4": null,
+          "location_evidence": "Igreja de Nossa Senhora da Piedade",
+          "location_source": "main_text",
+          "date_source": "main_text",
+          "time_source": "main_text",
+          "price_source": "none",
+          "review_reason": "none",
+          "review_detail": null,
+          "programme_entry": {
+            "line": "20h00 — Concerto de Natal",
+            "details": "Coro Infantojuvenil da Freguesia do Porto Santo\nGrupo Coral da Casa do Povo de São Martinho\nCoro do Centro Comunitário do Porto Santo"
+          }
+        }
+      ]
+    }
+  ]
+}

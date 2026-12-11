@@ -84,6 +84,16 @@ module Ocr
         "type" => "string",
         "enum" => %w[main_text banner additional_text inset none]
       }
+      properties["programme_entry"] = {
+        "type" => %w[object null],
+        "description" => "Verbatim evidence of a separate advertised programme item, or null.",
+        "properties" => {
+          "line" => {"type" => "string", "description" => "The printed line with this item's own start time and title."},
+          "details" => {"type" => %w[string null], "description" => "Verbatim text directly below the line belonging solely to this item, or null."}
+        },
+        "required" => %w[line details],
+        "additionalProperties" => false
+      }
       properties["price_source"] = {
         "type" => "string",
         "enum" => %w[main_text banner additional_text service_fee_only none]

@@ -5,8 +5,9 @@ require_relative "event_validation_error"
 require_relative "event_duplicate_check"
 
 class AddEventService
-  def initialize(store: EventsCsv.new)
+  def initialize(store: EventsCsv.new, source_programme: [])
     @store = store
+    @source_programme = source_programme
   end
 
   def add_event(event, submitter_email:, image_path: "", distinct_from: [])
@@ -16,7 +17,7 @@ class AddEventService
     end
 
     @snapshot ||= @store.read
-    @duplicates ||= EventDuplicateCheck.new(headers: @snapshot.headers, rows: @snapshot.rows)
+    @duplicates ||= EventDuplicateCheck.new(headers: @snapshot.headers, rows: @snapshot.rows, source_programme: @source_programme)
     decision = @duplicates.check(event, distinct_from: distinct_from)
     return decision if decision
 

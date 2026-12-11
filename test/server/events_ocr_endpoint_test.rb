@@ -358,7 +358,7 @@ class EventsOcrEndpointTest < Minitest::Test
       "start_time" => nil, "end_time" => nil, "contact_email" => nil, "contact_tel" => nil,
       "event_link1" => nil, "event_link2" => nil, "event_link3" => nil, "event_link4" => nil,
       "location" => "Biblioteca Municipal", "location_evidence" => "Auditório do CCC",
-      "location_source" => "main_text", "date_source" => "main_text", "time_source" => "none",
+      "location_source" => "main_text", "date_source" => "main_text", "time_source" => "none", "programme_entry" => nil,
       "price_type" => "Desconhecido", "price_source" => "none",
       "review_reason" => "ambiguous_venue_policy", "review_detail" => nil
     )

@@ -11,7 +11,10 @@ class EventDuplicateCheck
   REQUIRED_COLUMNS = [*FIELD_COLUMNS.values, "added_at", "submitted_by", "image"].freeze
   LINK_FIELDS = %i[event_link1 event_link2 event_link3 event_link4].freeze
   ANCILLARY_FIELDS = [:contact_email, :contact_tel, *LINK_FIELDS].freeze
+  PROGRAMME_ENTRY_FIELDS = %i[name start_date start_time end_date end_time location category].freeze
+  PROGRAMME_LINKING_WORDS = %w[a as com e o os].freeze
   CLOCK_TIME = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
+  DESCRIPTION_TIMES = /\b(\d{1,2})[[:blank:]]*(?:h(?:[[:blank:]]*([0-5]\d))?|:[[:blank:]]*([0-5]\d))\b/
   ORGANIZER_PLACEHOLDERS = [
     "n d", "a anunciar", "nao divulgado", "nao divulgada", "sem organizador",
     *Ocr::Places::PLACEHOLDERS, *Ocr::Places::GENERIC_ISLAND_NAMES
@@ -25,11 +28,16 @@ class EventDuplicateCheck
     "Hotel The Navigator Colombus", "Porto Santo Golfe"
   ].freeze
 
-  def initialize(headers:, rows:)
+  def initialize(headers:, rows:, source_programme: [])
     missing = REQUIRED_COLUMNS - Array(headers)
     raise "Missing event columns: #{missing.join(", ")}" if missing.any?
     raise "Duplicate event columns" unless headers.uniq.size == headers.size
 
+    @source_programme = source_programme.to_h do |entry|
+      source = canonical(entry.fetch(:event))
+      details = entry.fetch(:printed_entry)["details"].to_s.gsub("\\n", "\n").lines
+      [source.values_at(*PROGRAMME_ENTRY_FIELDS), [source, details]]
+    end
     @records = rows.filter_map do |row|
       next if row.all? { |value| value.to_s.strip.empty? }
 
@@ -107,8 +115,52 @@ class EventDuplicateCheck
     category, stored_category = events.map { |event| Ocr::Places.folded_key(event[:category]) }
     return false unless category != stored_category && CATEGORY_KEYS.include?(category) && CATEGORY_KEYS.include?(stored_category)
 
-    single_day_organizers?(incoming, stored) && distinct_titles?(incoming, stored) &&
-      !shared_details?(incoming, stored)
+    distinct_titles?(incoming, stored) && !shared_details?(incoming, stored) &&
+      (single_day_organizers?(incoming, stored) || separate_programme_entries?(incoming, stored))
+  end
+
+  def separate_programme_entries?(incoming, stored)
+    return false unless incoming[:organizer].empty? && stored[:organizer].empty? && same_known_value?(incoming, stored, :location)
+
+    incoming_source, incoming_details = @source_programme[incoming.values_at(*PROGRAMME_ENTRY_FIELDS)]
+    stored_source, stored_details = @source_programme[stored.values_at(*PROGRAMME_ENTRY_FIELDS)]
+    return false unless incoming_source && stored_source
+
+    # A full repeated line can be spillover from the neighbouring slot. A shared
+    # performer may still be credited with distinct wording under each slot.
+    return false if programme_detail_keys(incoming_details).intersect?(programme_detail_keys(stored_details))
+
+    matches_programme_entry?(incoming, stored, incoming_source, incoming_details) &&
+      matches_programme_entry?(stored, incoming, stored_source, stored_details)
+  end
+
+  def programme_detail_keys(lines)
+    lines.map { |line| Ocr::Places.folded_key(line) }.reject(&:empty?)
+  end
+
+  def mentions_start_time?(description, start_time)
+    description.scan(DESCRIPTION_TIMES).any? do |hour, h_minutes, colon_minutes|
+      "#{hour.rjust(2, "0")}:#{h_minutes || colon_minutes || "00"}" == start_time
+    end
+  end
+
+  def matches_programme_entry?(event, other, source_event, detail_lines)
+    printed_details = canonical_text(detail_lines.join(" "))
+    return false if mentions_start_time?(event[:description], other[:start_time]) || mentions_start_time?(printed_details, other[:start_time])
+
+    other_title = Ocr::Places.folded_key(other[:name])
+    return false if " #{Ocr::Places.folded_key(printed_details)} ".include?(" #{other_title} ")
+
+    description = review_description(event[:description])
+    printed = review_description("#{source_event[:name]} #{printed_details}")
+    return true if description == printed
+    return false unless event[:description] == source_event[:description]
+
+    # A shared OCR summary can still cover an umbrella programme. Permit only
+    # connective wording and an ordered selection of the words printed for this slot.
+    words = description.join(" ").split - PROGRAMME_LINKING_WORDS
+    printed.join(" ").split.each { |word| words.shift if word == words.first }
+    words.empty?
   end
 
   def single_day_organizers?(incoming, stored)
@@ -223,11 +275,15 @@ class EventDuplicateCheck
       elsif field.to_s.start_with?("event_link")
         value.strip # URL paths are case-sensitive.
       else
-        text = value.unicode_normalize(:nfc).strip.gsub(/[[:space:]]+/, " ")
-        # URL paths can also appear inside descriptions, not only link fields.
-        text.split(%r{(https?://\S+)}i).map.with_index { |part, index| index.odd? ? part : part.downcase }.join
+        canonical_text(value)
       end
       [field, normalized]
     end
+  end
+
+  def canonical_text(value)
+    text = value.unicode_normalize(:nfc).strip.gsub(/[[:space:]]+/, " ")
+    # URL paths can also appear inside descriptions, not only link fields.
+    text.split(%r{(https?://\S+)}i).map.with_index { |part, index| index.odd? ? part : part.downcase }.join
   end
 end
