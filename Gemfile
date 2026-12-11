@@ -35,7 +35,7 @@ group :development do
 end
 
 group :test do
-  gem "webmock", "~> 4.0"
+  gem "webmock", "~> 5.0"
 end
 
 group :jekyll_plugins do
