@@ -6,7 +6,7 @@ require "securerandom"
 require "digest"
 require_relative "../test_helper"
 require_relative "../../bin/server"
-require_relative "../fixtures/memory_sheets"
+require_relative "../fixtures/memory_event_store"
 
 class SharedFlyerReviewTest < Minitest::Test
   include Rack::Test::Methods
@@ -29,8 +29,7 @@ class SharedFlyerReviewTest < Minitest::Test
     ENV["GH_TOKEN"] = "fixture-token"
     ENV["GH_REPO"] = "fixture/images"
     app.set :environment, :production
-    app.set :google_sheets, MemorySheets.new
-    app.set :events_range, "Events!A:S"
+    app.set :event_store, MemoryEventStore.new
     header "Host", "pxopulse.com"
     @image_ref = SecureRandom.uuid
     @path = File.join(ImageService::UPLOAD_DIR, "#{@image_ref}.webp")
@@ -60,8 +59,7 @@ class SharedFlyerReviewTest < Minitest::Test
   end
 
   def seed_existing(input)
-    fields = EventDuplicateCheck::FIELD_COLUMNS.invert
-    app.settings.google_sheets.approved_rows << MemorySheets::HEADERS.map { |header| input[fields[header]].to_s }
+    app.settings.event_store.seed(input)
   end
 
   def submit_ocr(events, use_image: true)
@@ -115,15 +113,15 @@ class SharedFlyerReviewTest < Minitest::Test
       location: "Biblioteca Municipal", category: "Arte", description: "Novo horário às 16:30 na Biblioteca Municipal."))
     assert_equal 409, last_response.status
     candidates = correction.fetch("results").first.fetch("candidates")
-    assert_equal ["Events!A2:S2"], candidates.map { |candidate| candidate.fetch("reference") }
+    assert_equal ["event:2"], candidates.map { |candidate| candidate.fetch("reference") }
     assert_equal ["name", "start_time", "location", "description", "category"], candidates.first.fetch("differences")
 
     paraphrase = launch.merge(name: "Apresentação de «O Sussurro da Ilha Dourada»", location: "Auditório Municipal do Porto Santo",
       description: "Ana Sofia Cruz apresenta o seu livro para crianças.")
     result = submit_event(paraphrase)
     assert_equal 409, last_response.status
-    assert_includes result.fetch("results").first.fetch("candidates").map { |candidate| candidate.fetch("reference") }, "Events!A2:S2"
-    assert_equal 1, app.settings.google_sheets.rows.size
+    assert_includes result.fetch("results").first.fetch("candidates").map { |candidate| candidate.fetch("reference") }, "event:2"
+    assert_equal 2, app.settings.event_store.rows.size
   end
 
   def test_malformed_historical_link_does_not_block_an_unrelated_submission
@@ -135,7 +133,7 @@ class SharedFlyerReviewTest < Minitest::Test
 
     assert_equal 200, last_response.status
     assert_equal "added", body.fetch("outcome")
-    assert_equal 1, app.settings.google_sheets.rows.size
+    assert_equal 2, app.settings.event_store.rows.size
   end
 
   def test_all_conflict_batch_resolutions_share_one_conversion_and_publication
@@ -155,12 +153,12 @@ class SharedFlyerReviewTest < Minitest::Test
     end
     assert_equal 1, @converted
     assert_equal 1, @published
-    assert_equal [@image_ref, @image_ref], app.settings.google_sheets.rows.map { |row| row[14] }
+    assert_equal [@image_ref, @image_ref], app.settings.event_store.rows.drop(2).map { |row| row[14] }
   end
 
   def test_partial_failure_keeps_a_published_image_reusable_after_temp_expiry
     seed_existing(event("21", "Já registado"))
-    app.settings.google_sheets.append_failure_after = 1
+    app.settings.event_store.append_failure_after = 2
     body = submit_ocr([event("22"), event, event("23"), event("24")])
 
     assert_equal 503, last_response.status
@@ -168,14 +166,14 @@ class SharedFlyerReviewTest < Minitest::Test
     assert_equal @image_ref, body["image_ref"]
     assert File.file?(@path), "Partial results must retain the shared flyer"
     File.delete(@path)
-    app.settings.google_sheets.append_failure_after = nil
+    app.settings.event_store.append_failure_after = nil
     resolved = resolve(body["results"][1])
 
     assert_equal 200, last_response.status
     assert_equal "added", resolved["outcome"]
     assert_equal 1, @converted
     assert_equal 1, @published
-    assert_equal [@image_ref, @image_ref], app.settings.google_sheets.rows.map { |row| row[14] }
+    assert_equal [@image_ref, @image_ref], app.settings.event_store.rows.drop(1).map { |row| row[14] }
   end
 
   def test_missing_unpublished_flyer_cannot_append_a_broken_image_reference
@@ -186,7 +184,7 @@ class SharedFlyerReviewTest < Minitest::Test
 
     assert_equal 503, last_response.status
     assert_equal "ingestion_failed", resolved["error_code"]
-    assert_empty app.settings.google_sheets.rows
+    assert_equal 1, app.settings.event_store.rows.size
     assert_equal 0, @published
   end
 
@@ -201,7 +199,7 @@ class SharedFlyerReviewTest < Minitest::Test
     assert_equal @image_ref, conflicted["image_ref"]
     assert_not_requested :get, @url
     assert_not_requested :put, @url
-    assert_empty app.settings.google_sheets.rows
+    assert_equal 1, app.settings.event_store.rows.size
   end
 
   def test_bad_or_ambiguous_image_references_are_rejected_before_processing
@@ -212,7 +210,7 @@ class SharedFlyerReviewTest < Minitest::Test
     submit_event(event, image_ref: @image_ref, event_image: Rack::Test::UploadedFile.new(__FILE__, "image/png"))
 
     assert_equal 422, last_response.status
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
     assert_not_requested :put, @url
   end
 
@@ -221,7 +219,7 @@ class SharedFlyerReviewTest < Minitest::Test
 
     assert_equal 200, last_response.status
     refute body.key?("image_ref")
-    assert_equal "", app.settings.google_sheets.rows.first[14]
+    assert_equal "", app.settings.event_store.rows.first[14]
     assert_equal 0, @published
     refute File.exist?(@path)
   end
@@ -232,7 +230,7 @@ class SharedFlyerReviewTest < Minitest::Test
     assert_equal 200, last_response.status
     assert_equal @image_ref, body["image_ref"]
     assert_equal 1, @published
-    assert_equal [@image_ref, @image_ref], app.settings.google_sheets.rows.map { |row| row[14] }
+    assert_equal [@image_ref, @image_ref], app.settings.event_store.rows.map { |row| row[14] }
     refute File.exist?(@path)
   end
 
@@ -248,7 +246,7 @@ class SharedFlyerReviewTest < Minitest::Test
 
     assert_equal 200, last_response.status
     assert_equal 1, @published
-    assert_equal 2, app.settings.google_sheets.rows.length
+    assert_equal 3, app.settings.event_store.rows.length
   end
 
   def test_unconfirmed_publication_keeps_unpublished_flyer_without_appending
@@ -260,7 +258,7 @@ class SharedFlyerReviewTest < Minitest::Test
     assert_equal %w[failed not_attempted], body["results"].map { |result| result["status"] }
     assert_equal @image_ref, body["image_ref"]
     assert File.file?(@path)
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
   end
 
   def test_development_ocr_review_saves_without_unavailable_google_sign_in
@@ -291,10 +289,9 @@ class SharedFlyerReviewTest < Minitest::Test
 
     assert_equal 200, last_response.status
     assert_equal "added", resolved["outcome"]
-    assert_equal ["development+ocr@example.com", "development@example.com"], app.settings.google_sheets.rows.map { |row| row[1] }
-    assert_equal [@image_ref, @image_ref], app.settings.google_sheets.rows.map { |row| row[14] }
-    assert_not_requested :get, @url
-    assert_equal 0, @published
+    assert_equal ["development+ocr@example.com", "development@example.com"], app.settings.event_store.rows.drop(1).map { |row| row[1] }
+    assert_equal [@image_ref, @image_ref], app.settings.event_store.rows.drop(1).map { |row| row[14] }
+    assert_equal 1, @published
   end
 
   def test_production_still_requires_authentication_for_both_ingestion_routes
@@ -312,7 +309,7 @@ class SharedFlyerReviewTest < Minitest::Test
 
     assert_equal 401, last_response.status
     assert_equal 1, registry_calls
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
     assert_equal 0, @published
   end
 end

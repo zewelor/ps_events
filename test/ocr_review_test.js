@@ -192,11 +192,11 @@ test('mixed OCR lists confirmed saves and opens only the correction', async () =
 
 const uncertainLocation = {location: {candidate: 'Biblioteca Municipal', evidence: 'Auditório do CCC'}};
 
-test('a saved event lists each uncertain field next to its sheet row', async () => {
+test('a saved event lists each uncertain field next to its event ID', async () => {
   const flow = reviewFlow([{code: 200, body: {
     status: 'ok', outcome: 'added', events: [{...event('Concerto'), location: undefined}],
     counts: {added: 1, skipped: 0, conflicted: 0},
-    results: [{status: 'added', index: 0, range: 'Events!A2:S2',
+    results: [{status: 'added', index: 0, range: 'event:00000000-0000-4000-8000-000000000002',
       uncertain_fields: {...uncertainLocation, start_time: {candidate: '21:00', evidence: '22:00'}}}]
   }}]);
   await flow.submit();
@@ -205,8 +205,8 @@ test('a saved event lists each uncertain field next to its sheet row', async () 
   assert.match(entry.textContent, /Biblioteca Municipal/);
   assert.match(entry.textContent, /Auditório do CCC/);
   assert.match(entry.textContent, /Hora de início:.*21:00.*22:00/);
-  assert.match(entry.textContent, /Events!A2:S2/);
-  assert.match(entry.textContent, /Google Sheets/);
+  assert.match(entry.textContent, /event:00000000-0000-4000-8000-000000000002/);
+  assert.match(entry.textContent, /events\.csv/);
   assert.match(flow.review.textContent, /Ainda há dados por verificar/);
   assert.doesNotMatch(flow.review.textContent, /A revisão terminou/);
   assert.equal(flow.review.all().filter(node => node.tag === 'a').length, 0);
@@ -219,19 +219,19 @@ test('uncertain fields stay with their own results in a partial failure', async 
     events: [event('Outro evento'), event('Já existente'), event('Resultado incerto')],
     counts: {added: 0, skipped: 1, conflicted: 0},
     results: [
-      {status: 'skipped', index: 1, existing_row: 'Events!A4:S4', uncertain_fields: uncertainLocation},
+      {status: 'skipped', index: 1, existing_row: 'event:00000000-0000-4000-8000-000000000004', uncertain_fields: uncertainLocation},
       {...failed, index: 2, event: event('Resultado incerto'),
         uncertain_fields: {location: {candidate: 'Largo das Palmeiras', evidence: 'Porto Santo Golfe'}}}
     ]
   }}], false);
   await flow.submit();
   assert.match(flow.review.textContent, /Já existente/);
-  assert.match(flow.review.textContent, /Events!A4:S4/);
+  assert.match(flow.review.textContent, /event:00000000-0000-4000-8000-000000000004/);
   const unresolved = flow.review.all().find(node => node.tag === 'article' && node.textContent.includes('Resultado incerto'));
   assert.ok(unresolved);
   assert.match(unresolved.textContent, /Largo das Palmeiras/);
   assert.match(unresolved.textContent, /verifique o resultado do registo/i);
-  assert.doesNotMatch(unresolved.textContent, /Events!A4:S4/);
+  assert.doesNotMatch(unresolved.textContent, /event:00000000-0000-4000-8000-000000000004/);
   assert.equal(flow.review.all().filter(node => node.tag === 'a').length, 0);
   assert.equal(flow.posted.length, 1);
 });
@@ -242,13 +242,13 @@ test('uncertain fields follow the original event through repeated duplicate chec
     {code: 409, body: {status: 'needs_review', events: [event('Outro'), original.event],
       counts: {added: 1, skipped: 0, conflicted: 1}, results: [{status: 'added', index: 0}, original]}},
     {code: 409, body: {status: 'needs_review', results: [conflict('Concerto', 0)]}},
-    {code: 200, body: {status: 'ok', outcome: 'added', results: [{status: 'added', index: 0, range: 'Events!A8:S8'}]}}
+    {code: 200, body: {status: 'ok', outcome: 'added', results: [{status: 'added', index: 0, range: 'event:00000000-0000-4000-8000-000000000008'}]}}
   ], false);
   await flow.submit();
   await flow.click('É outro evento');
   assert.match(flow.review.textContent, /Biblioteca Municipal/);
   await flow.click('É outro evento');
-  assert.match(flow.review.textContent, /Events!A8:S8/);
+  assert.match(flow.review.textContent, /event:00000000-0000-4000-8000-000000000008/);
   assert.match(flow.review.textContent, /Biblioteca Municipal/);
   assert.equal(flow.posted.length, 3);
 });

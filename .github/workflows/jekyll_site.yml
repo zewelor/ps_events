@@ -12,11 +12,6 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '0 5 */1 * *'
-  workflow_run:
-    workflows: ["Regenerate events"]
-    branches: [main]
-    types:
-      - completed
 
 permissions: {}
 
@@ -25,39 +20,8 @@ defaults:
     shell: bash
 
 jobs:
-  select_push:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      regenerate: ${{ steps.select.outputs.regenerate }}
-    steps:
-      - name: Check whether this push also triggers regeneration
-        id: select
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if ! regenerate="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE_SHA}...${GITHUB_SHA}" \
-            --jq 'any(.files[]; .filename == ".github/workflows/regenerate_events.yml" and .status != "removed")')"; then
-            echo '::warning::Push comparison unavailable. Continuing with the direct Pages deployment.'
-            regenerate=false
-          fi
-          printf 'regenerate=%s\n' "$regenerate" >> "$GITHUB_OUTPUT"
-
   build:
-    needs: select_push
-    if: >
-      !cancelled() &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
-      (
-        github.event_name != 'push' ||
-        (needs.select_push.result == 'success' && needs.select_push.outputs.regenerate == 'false')
-      )
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:

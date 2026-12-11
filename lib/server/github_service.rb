@@ -15,9 +15,9 @@ class GitHubService
 
   # Initialize with environment variables
 
-  def initialize(branch: "main")
-    @token = ENV.fetch("GH_TOKEN")
-    @repo = ENV.fetch("GH_REPO")
+  def initialize(branch: "main", token: ENV.fetch("GH_TOKEN"), repo: ENV.fetch("GH_REPO"))
+    @token = token
+    @repo = repo
     @branch = branch
   end
 
@@ -59,7 +59,7 @@ class GitHubService
     }
 
     # Make the request
-    uri = URI("https://api.github.com/repos/#{@repo}/contents/#{URI.encode_www_form_component(github_path)}")
+    uri = contents_uri(github_path)
 
     http = Net::HTTP.new(uri.host, uri.port)
     http.use_ssl = true
@@ -86,11 +86,27 @@ class GitHubService
     end
   end
 
-  private
+  def replace_file(path, contents, sha:, message:)
+    uri = contents_uri(path)
+    request = Net::HTTP::Put.new(uri)
+    request["Authorization"] = "token #{@token}"
+    request["User-Agent"] = "Events-Server-Ruby"
+    request["Content-Type"] = "application/json"
+    request.body = JSON.generate(branch: @branch, sha: sha, content: Base64.strict_encode64(contents), message: message)
+    response = Net::HTTP.start(uri.host, uri.port, use_ssl: true) do |http|
+      http.max_retries = 0
+      http.request(request)
+    end
+    raise "Cannot replace #{path}: HTTP #{response.code}" unless response.code == "200"
 
-  def remote_image(file_path)
-    github_path = "events_listing/assets/images/#{File.basename(file_path)}"
-    uri = URI("https://api.github.com/repos/#{@repo}/contents/#{URI.encode_www_form_component(github_path)}")
+    updated_sha = JSON.parse(response.body).dig("content", "sha")
+    raise "Cannot confirm replacement of #{path}" unless /\A[0-9a-f]{40}\z/.match?(updated_sha.to_s)
+
+    updated_sha
+  end
+
+  def read_file(github_path)
+    uri = contents_uri(github_path)
     uri.query = URI.encode_www_form(ref: @branch)
     request = Net::HTTP::Get.new(uri)
     request["Authorization"] = "token #{@token}"
@@ -98,13 +114,23 @@ class GitHubService
     response = Net::HTTP.start(uri.host, uri.port, use_ssl: true) { |http| http.request(request) }
     return if response.code == "404"
 
-    raise "Cannot verify published image: HTTP #{response.code}" unless response.code == "200"
+    raise "Cannot read #{github_path}: HTTP #{response.code}" unless response.code == "200"
 
-    image = JSON.parse(response.body)
-    unless image.is_a?(Hash) && image["type"] == "file" && image["path"] == github_path && /\A[0-9a-f]{40}\z/.match?(image["sha"].to_s)
-      raise "Invalid published image response"
+    file = JSON.parse(response.body)
+    unless file.is_a?(Hash) && file["type"] == "file" && file["path"] == github_path && /\A[0-9a-f]{40}\z/.match?(file["sha"].to_s)
+      raise "Invalid response for #{github_path}"
     end
 
-    image
+    file
+  end
+
+  private
+
+  def remote_image(file_path)
+    read_file("events_listing/assets/images/#{File.basename(file_path)}")
+  end
+
+  def contents_uri(path)
+    URI("https://api.github.com/repos/#{@repo}/contents/#{URI.encode_www_form_component(path)}")
   end
 end

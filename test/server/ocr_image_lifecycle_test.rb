@@ -4,7 +4,7 @@ require "minitest/autorun"
 require "rack/test"
 require_relative "../test_helper"
 require_relative "../../bin/server"
-require_relative "../fixtures/memory_sheets"
+require_relative "../fixtures/memory_event_store"
 
 class OcrImageLifecycleTest < Minitest::Test
   include Rack::Test::Methods
@@ -15,9 +15,9 @@ class OcrImageLifecycleTest < Minitest::Test
 
   def setup
     TestHelper.setup_network_blocking
-    @settings = [app.settings.environment, app.settings.google_sheets]
+    @settings = [app.settings.environment, app.settings.event_store]
     app.set :environment, :test
-    app.set :google_sheets, MemorySheets.new
+    app.set :event_store, MemoryEventStore.new
     @paths = []
     @ocr_temp_dirs = Dir.glob(File.join(Dir.tmpdir, "ocr_source_*"))
     @source = File.expand_path("../fixtures/ocr_events.png", __dir__)
@@ -29,7 +29,7 @@ class OcrImageLifecycleTest < Minitest::Test
     assert_equal @ocr_temp_dirs, Dir.glob(File.join(Dir.tmpdir, "ocr_source_*")), "Prepared OCR images leaked"
     @paths.each { |path| File.unlink(path) if File.exist?(path) }
     app.set :environment, @settings[0]
-    app.set :google_sheets, @settings[1]
+    app.set :event_store, @settings[1]
     RubyLLM.config.openai_api_key = @original_key
     TestHelper.reset_network_mocks
   end
@@ -137,7 +137,7 @@ class OcrImageLifecycleTest < Minitest::Test
       assert_cleaned
     end
     assert_equal 3, @paths.uniq.length
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
   ensure
     RubyLLM.config.max_retries = original_retries
   end
@@ -156,8 +156,8 @@ class OcrImageLifecycleTest < Minitest::Test
     assert_equal "skipped", body["outcome"]
     assert_equal %w[skipped skipped], body["results"].map { |result| result["status"] }
     assert_cleaned
-    assert_equal 2, app.settings.google_sheets.rows.length
-    assert_equal "", app.settings.google_sheets.rows.last[7]
+    assert_equal 2, app.settings.event_store.rows.length
+    assert_equal "", app.settings.event_store.rows.last[7]
     assert_requested request, times: 2
   end
 
@@ -179,7 +179,7 @@ class OcrImageLifecycleTest < Minitest::Test
     assert_equal 1, body.fetch("review_items").length
     assert_equal "31/02/2027", review.dig("candidate", "end_date")
     assert review.fetch("validation_errors").key?("end_date")
-    assert_equal ["Concerto", "Segundo concerto"], app.settings.google_sheets.rows.map { |row| row[2] }
+    assert_equal ["Concerto", "Segundo concerto"], app.settings.event_store.rows.map { |row| row[2] }
     assert_requested request, times: 1
     assert_cleaned
   end
@@ -197,7 +197,7 @@ class OcrImageLifecycleTest < Minitest::Test
     assert_empty body.fetch("events")
     assert_equal "missing_start_date", body.fetch("review_items").first.fetch("reason")
     refute body.key?("retry_safe")
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
     assert_requested request, times: 1
     assert_cleaned
   end
@@ -216,7 +216,7 @@ class OcrImageLifecycleTest < Minitest::Test
       assert body["message"].start_with?("Erro ao analisar imagem: ")
       assert_equal 1, body["message"].scan("Erro ao analisar imagem:").length
       refute body["retry_safe"]
-      assert_empty app.settings.google_sheets.rows
+      assert_empty app.settings.event_store.rows
       assert_cleaned
       assert_requested request, times: 1
       TestHelper.reset_network_mocks
@@ -229,7 +229,7 @@ class OcrImageLifecycleTest < Minitest::Test
     assert_equal 429, last_response.status
     assert_equal true, body["retry_safe"]
     assert_cleaned
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
   end
 
   def test_provider_timeouts_preserve_authentication_policy_and_remove_images
@@ -244,7 +244,7 @@ class OcrImageLifecycleTest < Minitest::Test
       assert_cleaned
     end
     assert_requested request, times: 2
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
   ensure
     RubyLLM.config.max_retries = original_retries
   end
@@ -268,7 +268,7 @@ class OcrImageLifecycleTest < Minitest::Test
 
     assert_equal 200, last_response.status
     assert_cleaned
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
   end
 
   def test_conflicts_without_flyer_remove_image
@@ -281,7 +281,7 @@ class OcrImageLifecycleTest < Minitest::Test
   end
 
   def test_partial_failure_without_flyer_removes_image
-    app.settings.google_sheets.append_failure_after = 1
+    app.settings.event_store.append_failure_after = 1
     request = stub_openai_analysis({events: [
       event, event("22"), event("23"),
       event("24", "Concerto para rever").merge(end_date: "31/02/2027")
@@ -291,7 +291,7 @@ class OcrImageLifecycleTest < Minitest::Test
     assert_equal 503, last_response.status
     assert_equal "ingestion_failed", body["error_code"]
     assert_equal %w[added failed not_attempted], body["results"].map { |result| result["status"] }
-    assert_equal 1, app.settings.google_sheets.rows.length
+    assert_equal 1, app.settings.event_store.rows.length
     assert_equal "Concerto para rever", body.fetch("review_items").first.dig("candidate", "name")
     refute body.key?("retry_safe")
     refute body.key?("image_ref")
@@ -300,9 +300,9 @@ class OcrImageLifecycleTest < Minitest::Test
   end
 
   def test_uncertain_append_retains_image_and_does_not_advertise_safe_retry
-    append = app.settings.google_sheets.method(:append_row)
+    append = app.settings.event_store.method(:append)
     body = nil
-    app.settings.google_sheets.stub :append_row, ->(*args) {
+    app.settings.event_store.stub :append, ->(*args) {
       append.call(*args)
       raise "Lost append response"
     } do
@@ -312,7 +312,7 @@ class OcrImageLifecycleTest < Minitest::Test
     assert_equal 503, last_response.status
     assert_equal "ingestion_failed", body["error_code"]
     refute body["retry_safe"]
-    assert_equal 1, app.settings.google_sheets.rows.length
+    assert_equal 1, app.settings.event_store.rows.length
     assert_equal File.basename(@paths.last, ".webp"), body["image_ref"]
     assert File.file?(@paths.last), "An uncertain write must preserve the review image"
   end
@@ -332,8 +332,8 @@ class OcrImageLifecycleTest < Minitest::Test
   end
 
   def test_already_removed_image_does_not_change_the_ingestion_result
-    append = app.settings.google_sheets.method(:append_row)
-    app.settings.google_sheets.stub :append_row, ->(*args) {
+    append = app.settings.event_store.method(:append)
+    app.settings.event_store.stub :append, ->(*args) {
       File.unlink(@paths.last)
       append.call(*args)
     } do
@@ -342,7 +342,7 @@ class OcrImageLifecycleTest < Minitest::Test
 
     assert_equal 200, last_response.status
     assert_cleaned
-    assert_equal 1, app.settings.google_sheets.rows.length
+    assert_equal 1, app.settings.event_store.rows.length
     refute_includes @output, "Failed to remove processed image"
   end
 
@@ -352,7 +352,7 @@ class OcrImageLifecycleTest < Minitest::Test
     end
 
     assert_equal 200, last_response.status
-    assert_equal 1, app.settings.google_sheets.rows.length
+    assert_equal 1, app.settings.event_store.rows.length
     assert File.file?(@paths.last)
     assert_includes @output, "cleanup denied"
   end

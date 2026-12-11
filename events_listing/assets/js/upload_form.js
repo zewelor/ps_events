@@ -433,7 +433,7 @@
     }
     if (status === 'added' || status === 'skipped') {
       const reference = status === 'added' ? range : existingRow;
-      appendText(container, 'p', 'text-sm', 'Confirme os dados no cartaz e, se necessário, corrija o registo no Google Sheets.');
+      appendText(container, 'p', 'text-sm', 'Confirme os dados no cartaz e, se necessário, corrija o evento no ficheiro events.csv.');
       if (reference) appendText(container, 'p', 'text-sm', `Registo: ${reference}`);
     } else {
       appendText(container, 'p', 'text-sm', 'Verifique o resultado do registo antes de corrigir os dados.');

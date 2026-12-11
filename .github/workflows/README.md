@@ -4,17 +4,7 @@ Update this diagram when a trigger, dependency, concurrency rule, or auto-commit
 
 ```mermaid
 flowchart TD
-    regen_trigger["push to regeneration workflow on main<br/>schedule / repository_dispatch / manual on main"] --> regenerate["Regenerate events<br/>group: regenerate-events, cancels active run"]
-    regenerate --> regen_image["build local CI image"]
-    regen_image --> regen_validate["download and validate CSV<br/>prune images and validate Jekyll build"]
-    regen_validate --> regen_commit["auto-commit CSV and images<br/>with GITHUB_TOKEN"]
-    regen_commit --> regen_complete["workflow_run completed successfully"]
-    regen_commit -. no push workflow .-> token_note["GITHUB_TOKEN commit"]
-
-    site_push["push to site inputs on main"] --> select_push["select_push compares the pushed commits"]
-    select_push -. mixed push uses workflow_run .-> regen_complete
-    select_push -->|direct deploy eligible| jekyll["build and deploy to Cloudflare<br/>group: pages, keeps active run"]
-    regen_complete --> jekyll
+    site_push["push to site inputs on main, including events.csv"] --> jekyll["build and deploy to Cloudflare<br/>group: pages, keeps active run"]
     schedule_site["schedule / manual on main"] --> jekyll
 
     frontend_change["push / PR touching frontend inputs<br/>or manual"] --> frontend_checks["Frontend Checks<br/>JS tests and Jekyll with Chromium"]
@@ -32,9 +22,18 @@ flowchart TD
 
 ## Site publication
 
-- Both site workflows build their CI image locally from the checked-out dependencies. The `ci` build cache is shared with Docker Checks. Successful regeneration hands off to Pages via `workflow_run`. For a push triggering both workflows, the Pages selector defers to the regeneration run when it can confirm the workflow changed and was not deleted. If the comparison is unavailable or its file list omits the workflow, the direct deploy can still run. The Pages group serializes eligible builds and deploys. A newer pending build can replace an older pending build.
-- Regeneration and the Pages deployment run on the default branch. The native push filters still target `main` and Cloudflare uses `main` as its production channel. The Pages deploy uses the GitHub `github-pages` environment restricted to `main`. To scope `CSV_ENDPOINT` to an environment, create a regeneration environment restricted to `main`, set its secret, and reference that environment from the `regenerate` job. Confirm a successful regeneration before removing the repository-level secret. Cloudflare credentials can be scoped to the existing `github-pages` environment.
-- A failed download, an empty or malformed CSV, missing columns, a row with the wrong number of fields, or a missing event name or start date prevents CSV replacement and image pruning. An export with no event rows also fails before pruning. The successful auto-commit uses `GITHUB_TOKEN`, whose pushes do not start a second push workflow.
+- The Pages workflow builds from the checked-out `events.csv`. A push touching the CSV or other site inputs starts deployment. The daily build keeps date-based pages current and also picks up changes that did not start a push workflow.
+- Builds use the shared CI image cache. The `github-pages` environment is restricted to `main` and holds Cloudflare credentials. The Pages group serializes builds and deploys.
+- Flyer pruning is manual. While ingestion can publish a flyer before its event is saved, a CSV-only cleanup could remove a flyer in use by an active submission.
+
+## Google Sheets cutover
+
+1. Pause the old form and OCR submissions and finish edits in `Approved`. Disable the legacy **Regenerate events** workflow. Wait for in-progress runs to finish and cancel queued runs before pushing the migration.
+2. Compare the final `Approved` records with the staged `events.csv` across all existing columns. Reconcile any differences, preserve the order and poster references, and check the staged CSV as described in [the agent instructions](../../AGENTS.md#agent-workflow-for-adding-events).
+3. After the approved push to `main`, verify the **Docker Checks** release revision and published image digest, then have the operator confirm that the hosting environment runs that image. Check Pages and verify the first approved submission by finding its returned `event_id` in `events.csv` and opening the published page with its poster and ICS before resuming routine intake.
+
+For rollback after a CSV write, pause submissions and reconcile the Git records
+with `Approved` before re-enabling the legacy exporter.
 
 ## Backend verification and publication
 

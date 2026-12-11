@@ -1,14 +1,13 @@
 require "date"
 require_relative "event_validation"
 
-# Read-only view over the events spreadsheet.
+# Read-only view of the events CSV.
 #
 # Answers "what is actually published right now?" and flags data problems
 # (duplicates, schema violations) before they reach the public site.
 #
-# Columns are resolved from the sheet's own header row, so their order can
-# change without breaking this class.
-class SheetInvestigator
+# Columns are resolved from the CSV header.
+class EventInvestigator
   DATE_FORMAT = "%d/%m/%Y"
 
   # Spreadsheet column -> key expected by EventValidation. This is the single
@@ -34,8 +33,6 @@ class SheetInvestigator
     "link_4" => :event_link4
   }.freeze
 
-  # Columns the report reads or filters on. The configured range
-  # (Approved!A:O) stops before the link columns, so only those may be absent.
   REQUIRED_COLUMNS = %w[
     name start_date start_time end_date end_time location description category
     organizer email phone price image submitted_by
@@ -127,9 +124,7 @@ class SheetInvestigator
       SEARCHABLE_FIELDS.any? { |field| public_send(field).to_s.downcase.include?(needle) }
     end
 
-    # A column missing from the range reads as "", which is what lets the link
-    # columns stay optional outside Approved!A:O. REQUIRED_COLUMNS is what stops
-    # a genuinely needed column from silently validating as empty.
+    # Old CSV exports may omit the optional link columns.
     def schema_params
       SCHEMA_KEY_BY_COLUMN.to_h { |column, key| [key, self[column]] }
     end
@@ -149,13 +144,6 @@ class SheetInvestigator
     @headers = Array(headers).map(&:to_s)
     verify_headers!
     @events = rows.each_with_index.filter_map { |row, index| build_event(row, first_row_number + index) }
-  end
-
-  def self.from_spreadsheet(range: nil)
-    require_relative "sheets_config"
-
-    header, rows, first_row_number = SheetsConfig.read_rows(range: range)
-    new(rows, headers: header, first_row_number: first_row_number)
   end
 
   def all
@@ -220,11 +208,10 @@ class SheetInvestigator
 
   def verify_headers!
     missing = REQUIRED_COLUMNS - @headers
-    raise "Unexpected spreadsheet header. Missing columns: #{missing.join(", ")}" if missing.any?
+    raise "Unexpected CSV header. Missing columns: #{missing.join(", ")}" if missing.any?
   end
 
   def build_event(row, row_number)
-    # Sheets can return rows that exist but hold only empty strings.
     return nil if Array(row).all? { |value| value.to_s.strip.empty? }
 
     columns = row.each_with_index.to_h { |value, index| [@headers[index], value.to_s] }

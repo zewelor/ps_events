@@ -4,7 +4,7 @@ require "minitest/autorun"
 require "rack/test"
 require_relative "../test_helper"
 require_relative "../../bin/server"
-require_relative "../fixtures/memory_sheets"
+require_relative "../fixtures/memory_event_store"
 
 class AddEventEndpointTest < Minitest::Test
   include Rack::Test::Methods
@@ -14,12 +14,12 @@ class AddEventEndpointTest < Minitest::Test
   end
 
   def setup
-    @original_sheets = app.settings.google_sheets
-    app.settings.google_sheets = MemorySheets.new
+    @original_sheets = app.settings.event_store
+    app.settings.event_store = MemoryEventStore.new
   end
 
   def teardown
-    app.settings.google_sheets = @original_sheets
+    app.settings.event_store = @original_sheets
   end
 
   def valid_params
@@ -50,8 +50,8 @@ class AddEventEndpointTest < Minitest::Test
       end
     end
     assert last_response.ok?
-    assert_equal 1, app.settings.google_sheets.rows.length
-    row = app.settings.google_sheets.rows.first
+    assert_equal 1, app.settings.event_store.rows.length
+    row = app.settings.event_store.rows.first
     assert_equal whitelisted_email, row[1]
     assert_equal "contact@example.com", row[11]
   end
@@ -65,8 +65,8 @@ class AddEventEndpointTest < Minitest::Test
       end
       assert last_response.ok?, last_response.body
     end
-    assert_equal 1, app.settings.google_sheets.rows.length
-    row = app.settings.google_sheets.rows.first
+    assert_equal 1, app.settings.event_store.rows.length
+    row = app.settings.event_store.rows.first
     assert_equal "", row[10]
     assert_equal "contact@example.com", row[11]
   end
@@ -78,7 +78,7 @@ class AddEventEndpointTest < Minitest::Test
       end
     end
     assert_equal 422, last_response.status
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
   end
 
   def test_non_whitelisted_email_rejected
@@ -89,7 +89,7 @@ class AddEventEndpointTest < Minitest::Test
     end
     assert_equal 403, last_response.status
     assert_includes JSON.parse(last_response.body)["message"], "Email not authorized"
-    assert_equal 0, app.settings.google_sheets.rows.length
+    assert_equal 0, app.settings.event_store.rows.length
   end
 
   def test_google_auth_failure
@@ -100,7 +100,7 @@ class AddEventEndpointTest < Minitest::Test
     end
     assert_equal 401, last_response.status
     assert_includes JSON.parse(last_response.body)["message"], "Google authentication failed"
-    assert_equal 0, app.settings.google_sheets.rows.length
+    assert_equal 0, app.settings.event_store.rows.length
   end
 
   def test_validation_error
@@ -112,7 +112,7 @@ class AddEventEndpointTest < Minitest::Test
     end
     assert_equal 422, last_response.status
     assert_includes out, "Validation failed"
-    assert_equal 0, app.settings.google_sheets.rows.length
+    assert_equal 0, app.settings.event_store.rows.length
   end
 
   def test_invalid_contact_email
@@ -124,7 +124,7 @@ class AddEventEndpointTest < Minitest::Test
     end
     assert_equal 422, last_response.status
     assert_includes JSON.parse(last_response.body)["message"], "contact_email"
-    assert_equal 0, app.settings.google_sheets.rows.length
+    assert_equal 0, app.settings.event_store.rows.length
   end
 
   def test_invalid_event_link
@@ -136,7 +136,7 @@ class AddEventEndpointTest < Minitest::Test
     end
     assert_equal 422, last_response.status
     assert_includes JSON.parse(last_response.body)["message"], "event_link1"
-    assert_equal 0, app.settings.google_sheets.rows.length
+    assert_equal 0, app.settings.event_store.rows.length
   end
 
   def test_end_time_before_start_time
@@ -153,7 +153,7 @@ class AddEventEndpointTest < Minitest::Test
     end
     assert_equal 422, last_response.status
     assert_includes JSON.parse(last_response.body)["message"], "end_time"
-    assert_equal 0, app.settings.google_sheets.rows.length
+    assert_equal 0, app.settings.event_store.rows.length
   end
 
   def test_invalid_price_type
@@ -165,7 +165,7 @@ class AddEventEndpointTest < Minitest::Test
     end
     assert_equal 422, last_response.status
     assert_includes JSON.parse(last_response.body)["message"], "price_type"
-    assert_equal 0, app.settings.google_sheets.rows.length
+    assert_equal 0, app.settings.event_store.rows.length
   end
 
   def test_iso_formatted_dates_are_converted
@@ -179,7 +179,7 @@ class AddEventEndpointTest < Minitest::Test
       end
     end
     assert last_response.ok?, out
-    row = app.settings.google_sheets.rows.first
+    row = app.settings.event_store.rows.first
     assert_equal "01/12/2025", row[3]
     assert_equal "02/12/2025", row[5]
   end
@@ -193,7 +193,7 @@ class AddEventEndpointTest < Minitest::Test
     end
 
     assert last_response.ok?
-    assert_equal ["1/2/2026", "2/2/2026"], app.settings.google_sheets.rows.first.values_at(3, 5)
+    assert_equal ["1/2/2026", "2/2/2026"], app.settings.event_store.rows.first.values_at(3, 5)
   end
 
   def submit_event(event = valid_params)
@@ -212,7 +212,7 @@ class AddEventEndpointTest < Minitest::Test
     assert_equal 200, last_response.status
     assert_equal "skipped", body["outcome"]
     assert_includes body["message"], "já se encontra registado"
-    assert_equal 1, app.settings.google_sheets.rows.length
+    assert_equal 1, app.settings.event_store.rows.length
   end
 
   def test_form_conflict_can_be_explicitly_resolved_as_a_distinct_occurrence
@@ -221,20 +221,20 @@ class AddEventEndpointTest < Minitest::Test
 
     assert_equal 409, last_response.status
     assert_equal "needs_review", body["status"]
-    assert_equal 1, app.settings.google_sheets.rows.length
+    assert_equal 1, app.settings.event_store.rows.length
 
     fingerprints = body["results"].first["candidates"].map { |candidate| candidate["fingerprint"] }
     resolved = submit_event(valid_params.merge(location: "Outro local", distinct_from: JSON.generate(fingerprints)))
 
     assert_equal 200, last_response.status
     assert_equal "added", resolved["outcome"]
-    assert_equal 2, app.settings.google_sheets.rows.length
+    assert_equal 2, app.settings.event_store.rows.length
   end
 
   def test_event_without_a_venue_can_be_saved_and_later_details_go_to_review
     submit_event(valid_params.merge(location: ""))
     assert_equal 200, last_response.status
-    assert_equal "", app.settings.google_sheets.rows.first[7]
+    assert_equal "", app.settings.event_store.rows.first[7]
 
     replay = submit_event(valid_params.except(:location))
     assert_equal "skipped", replay.fetch("outcome")
@@ -242,7 +242,7 @@ class AddEventEndpointTest < Minitest::Test
     later = submit_event
     assert_equal 409, last_response.status
     assert_equal ["location"], later.fetch("results").first.fetch("candidates").first.fetch("differences")
-    assert_equal 1, app.settings.google_sheets.rows.length
+    assert_equal 1, app.settings.event_store.rows.length
   end
 
   def test_form_replay_without_existing_contacts_and_links_is_skipped
@@ -251,7 +251,7 @@ class AddEventEndpointTest < Minitest::Test
 
     assert_equal 200, last_response.status
     assert_equal "skipped", body["outcome"]
-    assert_equal 1, app.settings.google_sheets.rows.length
+    assert_equal 1, app.settings.event_store.rows.length
   end
 
   def test_new_information_and_changed_stored_content_require_current_review
@@ -259,7 +259,7 @@ class AddEventEndpointTest < Minitest::Test
     incoming = valid_params.merge(contact_email: "info@example.com", event_link1: "https://example.com/Agenda")
     conflict = submit_event(incoming)
     fingerprint = conflict["results"].first["candidates"].first["fingerprint"]
-    app.settings.google_sheets.rows.first[8] = "O evento foi cancelado."
+    app.settings.event_store.rows.first[8] = "O evento foi cancelado."
     body = submit_event(incoming.merge(distinct_from: JSON.generate([fingerprint])))
 
     assert_equal 409, last_response.status
@@ -267,13 +267,13 @@ class AddEventEndpointTest < Minitest::Test
     assert_equal "O evento foi cancelado.", candidate["event"]["description"]
     assert_equal "info@example.com", body["results"].first["event"]["contact_email"]
     refute_equal fingerprint, candidate["fingerprint"]
-    assert_equal 1, app.settings.google_sheets.rows.length
+    assert_equal 1, app.settings.event_store.rows.length
   end
 
   def test_invalid_distinct_acknowledgement_is_rejected
     submit_event(valid_params.merge(distinct_from: "true"))
 
     assert_equal 422, last_response.status
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
   end
 end

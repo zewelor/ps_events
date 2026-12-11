@@ -14,7 +14,6 @@ require "sinatra"
 Bundler.require(:default)
 
 # Load server modules
-require_relative "../lib/server/google_sheets_service"
 require_relative "../lib/server/event_validation"
 require_relative "../lib/server/image_service"
 require_relative "../lib/server/github_service"
@@ -59,13 +58,11 @@ helpers do
     json_response(response_data, 200)
   end
 
-  def upload_image_if_production(image_path)
-    if settings.environment == :production
-      GitHubService.ensure_image(image_path)
-      puts "✅ Image available on GitHub (production)"
-    else
-      puts "ℹ️ Skipping GitHub upload (not in production environment)"
-    end
+  def ensure_published_image(image_path)
+    return if settings.environment == :test
+
+    GitHubService.ensure_image(image_path)
+    puts "✅ Image available on GitHub"
   end
 
   def validate_event_image(event_image)
@@ -79,7 +76,7 @@ helpers do
 
   def process_event_image(event_image)
     image_path = validate_event_image(event_image)
-    upload_image_if_production(image_path)
+    ensure_published_image(image_path)
     image_path
   end
 
@@ -151,11 +148,7 @@ helpers do
   end
 
   def add_event_service
-    AddEventService.new(
-      google_sheets: settings.google_sheets,
-      spreadsheet_id: settings.spreadsheet_id,
-      events_range: settings.events_range
-    )
+    AddEventService.new(store: settings.event_store)
   end
 
   def read_ocr(upload_path, additional_text:, api_bearer:)
@@ -211,19 +204,7 @@ helpers do
   end
 end
 
-# Initialize Google Sheets service
-configure do
-  if ENV["APP_ENV"] == "test"
-    # Avoid external dependencies when running tests
-    set :google_sheets, nil
-    set :spreadsheet_id, "test"
-    set :events_range, "A:Z"
-  else
-    set :google_sheets, GoogleSheetsService.new
-    set :spreadsheet_id, ENV.fetch("GOOGLE_SPREADSHEET_ID")
-    set :events_range, ENV.fetch("EVENTS_SHEET_RANGE")
-  end
-end
+set :event_store, EventsCsv.new
 
 configure :production do
   set :host_authorization, {permitted_hosts: [".pxopulse.com"]}
@@ -298,8 +279,7 @@ end
 get "/health" do
   json_response({
     status: "ok",
-    timestamp: Time.now.iso8601,
-    google_sheets_connected: !settings.google_sheets.nil?
+    timestamp: Time.now.iso8601
   })
 end
 
@@ -367,7 +347,7 @@ post "/events_ocr" do
     image_uploaded = false
     results = service.add_events(events, submitter_email: ocr_submitter_email, image_path: use_image ? image_path : "") do
       if use_image && !image_uploaded
-        upload_image_if_production(image_path)
+        ensure_published_image(image_path)
         image_uploaded = true
       end
     end
@@ -439,10 +419,10 @@ post "/add_event" do
 
   begin
     saved = add_event_service.add_event(validated_params, submitter_email: google_user_email, image_path: image_path, distinct_from: distinct_from) do
-      if settings.environment != :production && image_ref && (!File.file?(image_path) || File.symlink?(image_path))
+      if settings.environment == :test && image_ref && (!File.file?(image_path) || File.symlink?(image_path))
         raise "Processed image is unavailable; upload the source again"
       end
-      upload_image_if_production(image_path) unless image_path.empty?
+      ensure_published_image(image_path) unless image_path.empty?
     end
 
     ingestion_response([saved], event: validated_params, image_ref: image_ref)

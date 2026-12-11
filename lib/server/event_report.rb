@@ -1,11 +1,11 @@
-require_relative "sheet_investigator"
+require_relative "event_investigator"
 
-# Renders SheetInvestigator findings as plain text.
+# Renders EventInvestigator findings as plain text.
 #
-# Kept apart from SheetInvestigator so that querying the sheet and presenting
+# Kept apart from EventInvestigator so that querying the CSV and presenting
 # the results stay separate concerns, and so the output can be asserted in tests
 # without capturing stdout.
-class SheetReport
+class EventReport
   # "%s" (not "%d") so the same format serves both the header and the rows.
   ROW_FORMAT = "%4s | %-25s | %-46s | %-34s | %-22s | %-8s | %s"
   TABLE_HEADERS = %w[row dates name location category image submitted_by].freeze
@@ -19,7 +19,7 @@ class SheetReport
     events.first(limit).each { |event| lines << format(ROW_FORMAT, *event_cells(event)) }
     lines << ""
     lines << "Showing #{[events.size, limit].min} of #{events.size} matching events " \
-             "(#{@investigator.all.size} rows in the sheet)."
+             "(#{@investigator.all.size} records in the CSV)."
     lines.join("\n")
   end
 

@@ -73,18 +73,26 @@ Used in this project
 Follow this workflow when asked to add events from an image, PDF, text, or a combination of sources.
 
 1. **Prepare the data**: Read every supplied source, viewing images/PDFs directly without OCR tools. Prepare the event JSON in pt-PT using the helper contract below and the event granularity rules under “Recurring & Shared Flyer Events Guidelines”. Use text supplied with a flyer as additional context. Do not invent missing facts; flag missing required details and contradictions between sources for the user to resolve.
-2. **Review and validate**: Re-open the original sources and compare every prepared event against them, especially names, dates/year, times, location, organizer, price, contacts, and links. Validate each JSON payload with `EventValidation.call` from `lib/server/event_validation.rb` through `./dockerized.sh ruby`; this checks both `lib/event_schema.json` and relational rules without saving events. Check the live spreadsheet for duplicates by name, date, and location with `bin/investigate_sheet`. Resolve validation errors and missing required facts before proceeding; if sources or the sheet cannot be read, report the blocker.
-3. **Request confirmation**: Show the reviewed event data, the image to be used (when supplied), duplicate findings, and any remaining uncertainty. Explicitly ask whether the user confirms adding these events and committing/pushing the associated image(s). Wait for an affirmative reply before running `bin/add_event`, `bin/convert_image`, appending rows, uploading images, or committing/pushing them. If the user changes the data, repeat review and validation and obtain confirmation of the revised preview.
-4. **Save the approved events**: After confirmation, use the helpers below through `./dockerized.sh ruby`. For shared flyers, convert once and reuse the UUID as described below. For text-only events, use `SheetsConfig.add_event_service.add_event` without an image. Record each successful append and its image UUID; if a call fails or its result is uncertain, inspect the live sheet before retrying so already saved events are not duplicated.
-5. **Commit and push the images immediately**: The confirmation above authorizes this step without another permission question. Inspect the worktree, index, branch/upstream, and outgoing commits; stage only the approved generated `events_listing/assets/images/UUID.webp` files, review `git --no-pager diff --staged`, commit only those files, and push. Preserve unrelated work, including pre-existing staged changes, and do not push unrelated commits or force-push. Helpers may already create a remote image commit via `GitHubService`; inspect and reconcile that commit before pushing, verifying the same path and content rather than creating a duplicate commit. If the image is already committed remotely and there is nothing left to push, report that verified commit. Report Git blockers without undoing successful sheet writes or rerunning ingestion.
-6. **Verify and report**: Read back the added rows from the live sheet and verify that the image files exist in the remote commit. Report saved events, image paths, commit/push status, and any partial failure separately. Remind the user in English: “Please approve/accept the added event(s) in the Google Spreadsheet.” This spreadsheet approval is separate from the confirmation before saving.
+2. **Review and validate**: Re-open the original sources and compare every prepared event against them, especially names, dates/year, times, location, organizer, price, contacts, and links. Validate each payload with `EventValidation.call`. Inspect the current `main` version of `events.csv` for duplicates by name, date, and location with `bin/investigate_events`. Resolve validation errors, missing facts, and any uncertainty about the current CSV before proceeding.
+3. **Request confirmation**: Show the reviewed event data, the image to be used (when supplied), duplicate findings, and any remaining uncertainty. Get explicit confirmation to publish the events and associated images before running a writing helper. If the user changes the data, review and validate the revised preview and reconfirm.
+4. **Save the approved events**: Use the helpers below through `./dockerized.sh ruby`. For a shared flyer, publish once and reuse the UUID. For text-only events use `AddEventService.new.add_event`. Record the returned event IDs and image UUIDs. After a failed or uncertain save, inspect the latest `events.csv` before retrying.
+5. **Verify and report**: Verify the event IDs and image paths on the remote branch. The CSV and any helper-uploaded image are already committed remotely. Preserve unrelated work and avoid duplicate image commits. Report successful saves, image paths, and partial failures. If an event needs correcting later, edit its record in a current checkout, preserve its `event_id`, and review the diff before publishing.
+
+Before committing a local edit to `events.csv`, validate the staged file.
+Resolve any failure before committing.
+
+```bash
+mkdir -p tmp &&
+  git --no-pager show :events.csv > tmp/staged-events.csv &&
+  ./dockerized.sh ruby bin/investigate_events --file tmp/staged-events.csv --limit 1
+```
 
 ### Helper scripts
 
 - `bin/add_event <image_path> <event_json_or_file_path> [submitter_email]`
   - Helper script to process a local flyer image (webp conversion, resizing, stripping metadata) and save it to `events_listing/assets/images/UUID.webp`.
   - Attempts to upload the image to GitHub using `GitHubService` (if credentials are set).
-  - Appends the event metadata row to the Google Sheet configured in `.env`.
+  - Appends the event to `events.csv` on GitHub after confirming the image is available.
   - **JSON Format**: The event JSON can be passed as a string or path to a JSON file. It should contain the following fields:
     ```json
     {
@@ -107,73 +115,26 @@ Follow this workflow when asked to add events from an image, PDF, text, or a com
     }
     ```
   - **Manual Reading Requirement**: Follow “Agent workflow for adding events” above, including direct source reading without OCR and user confirmation before running this helper. The helper takes prepared JSON; it does not analyze the flyer or accept supplemental post text itself.
-  - **Approval Reminder Requirement**: After successfully running the `bin/add_event` script, always remind the user in English (not in Portuguese) that they need to approve/accept the added event in the Google Spreadsheet.
 
 - `bin/convert_image <image_path>`
   - Standalone helper script to process, optimize, and upload a local flyer image (converting to WebP, resizing, stripping metadata). Saves the optimized file to `events_listing/assets/images/UUID.webp` and returns the generated UUID.
 
-- `bin/investigate_sheet [options]`
-  - Read-only inspection of the events spreadsheet. Use it as the source of truth about what is currently published, instead of grepping `events.csv`, which is a downloaded snapshot and lags behind the sheet.
-  - Options: `--image UUID`, `--search TEXT`, `--date DD/MM/YYYY`, `--range RANGE`, `--limit N`, `--duplicates`, `--invalid`, `--help`.
-  - Run it with `./dockerized.sh ruby bin/investigate_sheet ...` so the gems and `.env` are loaded for you. The other `bin/*` scripts carry a `#!/dockerized.sh ruby` shebang that does not resolve, so they only run through this wrapper too.
-  - Filters apply to the whole output, including the `--duplicates` and `--invalid` sections.
-  - See the dedicated section below for the workflow it supports.
+- `bin/investigate_events [options]`
+  - Read-only inspection of a local CSV. Use a current copy of `events.csv` from `main` when checking published events. Use `--file PATH` to inspect a separate copy.
+  - Options: `--id ID`, `--image UUID`, `--search TEXT`, `--date DD/MM/YYYY`, `--limit N`, `--duplicates`, `--invalid`, `--help`.
+  - Run with `./dockerized.sh ruby bin/investigate_events ...`. `--id` accepts the `event:<uuid>` returned by the backend. A displayed record number counts CSV records, including the header. Multiline records span multiple text lines.
+  - `--date` accepts one or two digits for day and month and four for the year. Filters apply to the duplicate and invalid sections too. `--duplicates` shows exact matches and same-day, same-place, same-category candidates. Inspect candidates before treating them as duplicates. `--invalid` calls `EventValidation`, including date and time relationships.
 
-### Investigating the spreadsheet
-
-`events_listing/_data/events.csv` is a symlink to the root `events.csv`, and both are refreshed
-from the Google Sheet by CI. That makes them a stale mirror: rows you just appended, or edits the
-user made in the spreadsheet, will not be visible there. Always inspect the sheet directly.
-
-| Command | Use it to |
-|---|---|
-| `./dockerized.sh ruby bin/investigate_sheet --image UUID` | List every event sharing one flyer, which is how you confirm a batch landed and spot duplicates |
-| `./dockerized.sh ruby bin/investigate_sheet --date 03/10/2026` | See everything running on a day, multi-day spans included, to sanity-check date concentration |
-| `./dockerized.sh ruby bin/investigate_sheet --search "golf"` | Find events by name, location, description, organizer or category |
-| `./dockerized.sh ruby bin/investigate_sheet --duplicates` | Report exact duplicates and same-day/same-place/same-category lookalikes |
-| `./dockerized.sh ruby bin/investigate_sheet --invalid` | Report rows that fail `lib/server/event_validation.rb` |
-
-Notes on interpreting the output:
-
-- **Row numbers are spreadsheet row numbers**, so they can be used to locate and delete a row in the
-  spreadsheet, including custom ranges whose header starts below row 1. They are not CSV line numbers.
-- `--date` accepts one or two digits for day/month and exactly four digits for the year. Malformed
-  or impossible filter dates fail before the spreadsheet is read.
-- `--invalid` validates dates exactly as read from the sheet. Both dates accept one or two digits
-  for day/month and exactly four digits for the year, so `3/10/2026` and `03/10/2026` are valid.
-  Malformed and impossible dates are reported without correcting them. `AddEventService` validates
-  every event before appending it; `bin/add_event` also validates before processing or uploading the
-  flyer. Valid date text is preserved. `Event#canonical_start_date` only pads valid dates for
-  duplicate grouping, because `5/6/2026` and `05/06/2026` represent the same day.
-- `--invalid` runs the full `EventValidation` check, which is the JSON schema in
-  `lib/event_schema.json` plus relational rules (end date not before start date, end time after
-  start time on same-day events), so a row can be reported for a reason that is not in the schema
-  itself.
-- `--duplicates` mixes two checks. *Exact duplicates* share a name and start date. *Suspicious
-  duplicates* share a day, place and category but differ in name, which is the heuristic that
-  catches the same tourney added twice under different wording. It is a prompt to look, not a
-  verdict: two genuinely different events can share a venue and date (e.g. two golf tournaments on
-  the same day at the same course). Expect false positives here and judge each hit by eye.
-- `price_type` must be exactly `Gratuito`, `Pago` or `Desconhecido`. The value `Grátis` is common
-  in the sheet and is reported as a violation. Likewise `contact_tel` accepts only digits, spaces,
-  dashes, brackets and `+`, so a combined number like `291 985 289 / 924 366 168` is flagged.
-
-**Adding several events from one flyer**: `bin/add_event` handles a single event per call and
-re-processes the image every time. For recurring or multi-event flyers, run `bin/convert_image`
-once, then write a scratch script that loops over the events and calls
-`SheetsConfig.add_event_service.add_event(event, submitter_email:, image_path:)` with the shared
-UUID. `SheetsConfig` (in `lib/server/sheets_config.rb`) is where new bin scripts should get the
-spreadsheet ID, the range and the services from, so use it instead of re-reading `ENV` yourself.
-`bin/server.rb` still wires its own, because it swaps in a nil service under `APP_ENV=test`.
+**Adding several events from one flyer**: Run `bin/convert_image` once. Verify the resulting WebP exists on the remote branch before appending any event that uses it. In a scratch script, call `AddEventService.new.add_events` with that shared UUID as `image_path`.
 
 ### Recurring & Shared Flyer Events Guidelines
 
 - **Efficient Recurring/Shared Event Workflow**: When adding multiple occurrences of a recurring event (e.g. weekly events) or multiple distinct events listed on the same flyer/poster, do not run `bin/add_event` multiple times with the raw image. Instead:
   1. Process the image once using `bin/convert_image <image_path>` to obtain a single image UUID.
-  2. Write a scratch script to append the multiple event rows to Google Sheets (using `AddEventService#add_event`) and pass the generated UUID as the shared `image_path` value for each row.
+  2. Write a scratch script to append the events to `events.csv` (using `AddEventService#add_events`) and pass the generated UUID as the shared `image_path` value for each row.
   3. This ensures only a single WebP file is stored in git and prevents redundant API requests.
 
-- **Check for Duplicates**: Follow the live spreadsheet check in “Agent workflow for adding events” before converting/uploading the image or adding new rows. The CSV is a stale mirror. Do not add events that are already registered.
+- **Check for Duplicates**: Follow the CSV duplicate check in “Agent workflow for adding events” before converting or uploading the image. Skip already registered events.
 
 - **Event Granularity**: When a flyer contains separately named/date-specific sub-events under a generic heading (e.g. multiple individual golf tournaments on different days, or different daily concerts in an animation cycle), add **one row per sub-event** rather than one long-running/aggregated event. Give each sub-event its correct individual date, time, and specific name, and link them all to the shared flyer image UUID. If the flyer advertises one named event with a date range (e.g. an expo or festival running from one date to another), add one row with the correct `start_date` and `end_date` instead.
 
@@ -220,8 +181,7 @@ spreadsheet ID, the range and the services from, so use it instead of re-reading
 
 ### Conscious Workflow Trade-offs
 - Keep GitHub Actions orchestration simple for this hobby project, even if that leaves small, understood races in place.
-- `regenerate_events.yml` and `jekyll_site.yml` build the `ci` target from the checked-out dependencies with the shared build cache before running Jekyll. Keep these builds local to the job; `publish_ci` owns publishing the shared `:ci` tag.
-- When a push also triggers `regenerate_events.yml`, prefer skipping the push-triggered `jekyll_site.yml` deploy and let the `workflow_run` path be the canonical site deployment for that change.
+- `jekyll_site.yml` builds the `ci` target from the checked-out dependencies with the shared build cache before running Jekyll. Keep this build local to the job. `publish_ci` owns publishing the shared `:ci` tag.
 
 ### 1. Plan Mode Default
 - Enter plan mode for ANY non-trivial task (3+ steps or architectural decisions)

@@ -2,6 +2,8 @@ source "https://rubygems.org"
 git_source(:github) { |repo| "https://github.com/#{repo}.git" }
 
 gem "zeitwerk"
+gem "csv"
+gem "jwt", "~> 3.3"
 gem "addressable", "~> 2.9"
 # Manually require this gem to avoid issues with autoloading and some args auto parsing
 # --name is a Minitest flag. Something in your app is require-ing sinatra during test boot, and Sinatra (via Rack) is trying to parse ARGV as if it were launching a server. When Rack’s OptionParser sees --name, it blows up → invalid option: --name. That’s why Bundler reports the failure while “trying to load the gem 'sinatra'”.
@@ -23,7 +25,6 @@ group :development do
   gem "amazing_print"
 
   gem "icalendar"
-  gem "csv"
 
   gem "tzinfo", "~> 2.0"
   gem "tzinfo-data", "~> 1.2025"
@@ -47,8 +48,6 @@ end
 
 gem "rackup", "~> 2.2"
 gem "puma", "~> 8.0"
-
-gem "google-apis-sheets_v4", "~> 0.52.0"
 
 # Image processing gem
 gem "mini_magick", "~> 5.2"

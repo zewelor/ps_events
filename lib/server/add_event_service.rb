@@ -1,13 +1,12 @@
 require "active_support/time"
+require_relative "events_csv"
 require_relative "event_validation"
 require_relative "event_validation_error"
 require_relative "event_duplicate_check"
 
 class AddEventService
-  def initialize(google_sheets:, spreadsheet_id:, events_range:)
-    @google_sheets = google_sheets
-    @spreadsheet_id = spreadsheet_id
-    @events_range = events_range
+  def initialize(store: EventsCsv.new)
+    @store = store
   end
 
   def add_event(event, submitter_email:, image_path: "", distinct_from: [])
@@ -16,30 +15,21 @@ class AddEventService
       raise EventValidationError.new("Invalid event", validation_errors: validation.errors)
     end
 
-    @duplicates ||= EventDuplicateCheck.new(sheets: @google_sheets, spreadsheet_id: @spreadsheet_id, events_range: @events_range)
+    @snapshot ||= @store.read
+    @duplicates ||= EventDuplicateCheck.new(headers: @snapshot.headers, rows: @snapshot.rows)
     decision = @duplicates.check(event, distinct_from: distinct_from)
     return decision if decision
 
     yield if block_given? # Publish a supplied image only when a row will be added.
     row = build_row(event, submitter_email, image_path)
     log_event(row)
-    # Keep the existing formatting and metadata, but write in the live header order.
     column_names = %w[added_at submitted_by name start_date start_time end_date end_time location description category organizer email phone price image link_1 link_2 link_3 link_4]
-    columns = column_names.zip(row).to_h
-
-    # USER_ENTERED consumes the apostrophe and stores the phone as literal text.
-    phone = columns.fetch("phone")
-    columns["phone"] = "'#{phone}" unless phone.empty?
-
-    result = @google_sheets.append_row(@spreadsheet_id, @events_range, @duplicates.headers.map { |header| columns.fetch(header) })
-    range = result&.updates&.updated_range
-    raise "Append outcome is unknown; read the live sheet before retrying" if range.to_s.empty?
-
+    range = @store.append(@snapshot, column_names.zip(row).to_h)
     @duplicates.record_added(event, range)
-    puts "✅ Row appended to sheet: #{range}"
+    puts "✅ Event saved: #{range}"
     {status: "added", range: range}
   rescue
-    @duplicates = nil # A lost append response must be checked against live data.
+    @snapshot = @duplicates = nil # Re-read current data after a failed or uncertain append.
     raise
   end
 

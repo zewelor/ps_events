@@ -4,24 +4,24 @@
 require "bundler/setup"
 require "optparse"
 require "date"
-require_relative "../lib/server/sheets_config"
-require_relative "../lib/server/sheet_investigator"
-require_relative "../lib/server/sheet_report"
+require_relative "../lib/server/events_csv"
+require_relative "../lib/server/event_report"
 
 DEFAULT_LIMIT = 50
 
 options = {}
 parser = OptionParser.new do |opts|
-  opts.banner = "Usage: investigate_sheet [options]"
+  opts.banner = "Usage: investigate_events [options]"
   opts.separator ""
-  opts.separator "Read-only inspection of the events spreadsheet. Fetches the rows currently"
-  opts.separator "published and reports them, plus duplicate and schema problems."
+  opts.separator "Read-only inspection of a local events CSV. Shows the records"
+  opts.separator "plus duplicate and schema problems."
   opts.separator ""
 
   opts.on("--image UUID", "Only events using this flyer image UUID") { |v| options[:image] = v }
   opts.on("--search TEXT", "Filter on name/location/description/organizer/category") { |v| options[:search] = v }
   opts.on("--date DD/MM/YYYY", "Only events running on that date (spans included)") { |v| options[:date] = v }
-  opts.on("--range RANGE", "Spreadsheet range to read") { |v| options[:range] = v }
+  opts.on("--file PATH", "CSV to read (default: project events.csv)") { |v| options[:file] = v }
+  opts.on("--id ID", "Only the event with this ID") { |v| options[:id] = v.delete_prefix("event:") }
   opts.on("--limit N", Integer, "Show at most N events (default #{DEFAULT_LIMIT})") do |v|
     abort "Invalid --limit #{v}, expected a positive integer" unless v.positive?
 
@@ -39,22 +39,18 @@ parser.parse!
 def parse_date(value)
   raise ArgumentError unless EventValidation::DATE_PATTERN.match?(value)
 
-  Date.strptime(value, SheetInvestigator::DATE_FORMAT)
+  Date.strptime(value, EventInvestigator::DATE_FORMAT)
 rescue ArgumentError
   abort "Invalid --date '#{value}', expected DD/MM/YYYY"
 end
 
 options[:date] = parse_date(options[:date]) if options[:date]
 
-missing_env = SheetsConfig.missing_env_keys
-
-if missing_env.any?
-  abort "Error: missing #{missing_env.join(", ")} in the environment. They are loaded from .env via dockerized.sh."
-end
-
 investigator = begin
-  SheetInvestigator.from_spreadsheet(range: options[:range])
-rescue RuntimeError => e
+  path = options.fetch(:file) { File.expand_path("../#{EventsCsv::PATH}", __dir__) }
+  snapshot = EventsCsv.parse(File.read(path, encoding: "UTF-8"))
+  EventInvestigator.new(snapshot.rows, headers: snapshot.headers)
+rescue RuntimeError, SystemCallError, CSV::MalformedCSVError => e
   abort e.message
 end
 
@@ -63,8 +59,9 @@ events = investigator.select(
   text: options[:search],
   date: options[:date]
 )
+events = events.select { |event| event["event_id"] == options[:id] } if options[:id]
 
-report = SheetReport.new(investigator)
+report = EventReport.new(investigator)
 
 sections = []
 sections << report.duplicates_section(events) if options[:duplicates]

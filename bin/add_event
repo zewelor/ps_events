@@ -6,7 +6,7 @@ Bundler.require(:development)
 
 require "json"
 require "securerandom"
-require_relative "../lib/server/sheets_config"
+require_relative "../lib/server/add_event_service"
 require_relative "../lib/server/image_service"
 require_relative "../lib/cli/image_publisher"
 
@@ -52,15 +52,10 @@ event_data = event_data.transform_keys(&:to_sym)
 validation = EventValidation.call(event_data)
 abort "Error: invalid event: #{validation.errors.inspect}" if validation.failure?
 
-# Setup Google Sheets
-missing_env = SheetsConfig.missing_env_keys
+missing_env = %w[GH_REPO GH_TOKEN].select { |key| ENV[key].to_s.strip.empty? }
+abort "Error: missing #{missing_env.join(", ")} in the environment." if missing_env.any?
 
-unless missing_env.empty?
-  puts "Error: missing #{missing_env.join(", ")} in the environment."
-  exit 1
-end
-
-add_service = SheetsConfig.add_event_service
+add_service = AddEventService.new
 
 # 1. Process image
 puts "Processing image..."
@@ -77,7 +72,8 @@ puts "Image processed to WebP: #{processed_path} (UUID: #{uuid})"
 begin
   result = add_service.add_event(event_data, submitter_email: submitter_email, image_path: processed_path) do
     # Store/publish the image only after the live duplicate check allows an append.
-    ImagePublisher.publish(processed_path)
+    GitHubService.ensure_image(processed_path)
+    ImagePublisher.save_local(processed_path)
   end
 ensure
   File.delete(processed_path) if File.exist?(processed_path)

@@ -1,7 +1,6 @@
 require "fileutils"
 require "minitest/autorun"
 require "open3"
-require "psych"
 require "tmpdir"
 
 class CleanOldImagesTest < Minitest::Test
@@ -46,36 +45,6 @@ class CleanOldImagesTest < Minitest::Test
     end
   end
 
-  def test_regeneration_can_stage_the_csv_after_removing_the_last_poster
-    workflow = Psych.safe_load_file(File.expand_path("../../.github/workflows/regenerate_events.yml", __dir__))
-    options = workflow.fetch("jobs").fetch("regenerate").fetch("steps").last.fetch("with")
-
-    with_images do |directory|
-      FileUtils.cp(File.expand_path("../../#{IMAGES}/.gitkeep", __dir__), File.join(directory, IMAGES))
-      File.write(File.join(directory, "events.csv"), VALID_CSV)
-      output, status = Open3.capture2e("git", "add", "--", "events.csv", IMAGES, chdir: directory)
-      assert status.success?, output
-      output, status = Open3.capture2e("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-        "commit", "-qm", "Initial export", chdir: directory)
-      assert status.success?, output
-
-      File.write(File.join(directory, "events.csv"), VALID_CSV.sub(",kept", ","))
-      output, status = Open3.capture2e(RbConfig.ruby, SCRIPT, chdir: directory)
-      assert status.success?, output
-      assert_empty Dir.glob(File.join(directory, IMAGES, "*.webp"))
-      output, status = Open3.capture2e("git", "diff", "--cached", "--name-only", chdir: directory)
-      assert status.success?, output
-      assert_empty output
-
-      output, status = Open3.capture2e("git", "add", *options.fetch("add_options", "").split,
-        *options.fetch("file_pattern").split, chdir: directory)
-      assert status.success?, output
-      output, status = Open3.capture2e("git", "diff", "--cached", "--name-status", chdir: directory)
-      assert status.success?, output
-      assert_equal ["M\tevents.csv", "D\t#{IMAGES}/kept.webp", "D\t#{IMAGES}/unused.webp"], output.lines.map(&:chomp)
-    end
-  end
-
   def test_reports_a_poster_removal_failure
     with_images do |directory|
       File.write(File.join(directory, "events.csv"), VALID_CSV)
@@ -93,10 +62,6 @@ class CleanOldImagesTest < Minitest::Test
     Dir.mktmpdir do |directory|
       FileUtils.mkdir_p(File.join(directory, IMAGES))
       %w[kept unused].each { |name| File.write(File.join(directory, IMAGES, "#{name}.webp"), "image") }
-      output, status = Open3.capture2e("git", "init", "-q", chdir: directory)
-      assert status.success?, output
-      output, status = Open3.capture2e("git", "add", "--", IMAGES, chdir: directory)
-      assert status.success?, output
       yield directory
     end
   end

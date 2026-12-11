@@ -5,7 +5,7 @@ require "rack/test"
 require_relative "../test_helper"
 require_relative "../../bin/server"
 require_relative "../../lib/server/auth_registry"
-require_relative "../fixtures/memory_sheets"
+require_relative "../fixtures/memory_event_store"
 
 class EventsOcrEndpointTest < Minitest::Test
   include Rack::Test::Methods
@@ -23,15 +23,15 @@ class EventsOcrEndpointTest < Minitest::Test
 
   def setup
     @orig_env = app.settings.environment
-    @orig_sheets = app.settings.google_sheets
-    app.settings.google_sheets = MemorySheets.new
+    @orig_sheets = app.settings.event_store
+    app.settings.event_store = MemoryEventStore.new
     app.set :environment, :test
   end
 
   def teardown
     @provider_image&.close!
     app.set :environment, @orig_env
-    app.settings.google_sheets = @orig_sheets
+    app.settings.event_store = @orig_sheets
   end
 
   def valid_event
@@ -56,7 +56,7 @@ class EventsOcrEndpointTest < Minitest::Test
 
       assert_equal 422, last_response.status
       assert_equal "Selecione uma imagem.", JSON.parse(last_response.body).fetch("message")
-      assert_empty app.settings.google_sheets.rows
+      assert_empty app.settings.event_store.rows
     end
   end
 
@@ -65,7 +65,7 @@ class EventsOcrEndpointTest < Minitest::Test
       post "/events_ocr", {}
     end
     assert_equal 401, last_response.status
-    assert_equal 0, app.settings.google_sheets.rows.length
+    assert_equal 0, app.settings.event_store.rows.length
   end
 
   def test_not_authorized
@@ -73,7 +73,7 @@ class EventsOcrEndpointTest < Minitest::Test
       post "/events_ocr", {google_token: "token"}
     end
     assert_equal 403, last_response.status
-    assert_equal 0, app.settings.google_sheets.rows.length
+    assert_equal 0, app.settings.event_store.rows.length
   end
 
   def test_successful_ocr
@@ -104,8 +104,8 @@ class EventsOcrEndpointTest < Minitest::Test
     assert_equal "ok", body["status"]
     assert_equal 1, body["events"].length
     assert_equal "OCR Event", body["events"].first["name"]
-    assert_equal 1, app.settings.google_sheets.rows.length
-    row = app.settings.google_sheets.rows.first
+    assert_equal 1, app.settings.event_store.rows.length
+    row = app.settings.event_store.rows.first
     assert_equal "OCR Event", row[2]
     assert_includes row[1], "+ocr@"
     assert_equal "test", row[14]
@@ -144,7 +144,7 @@ class EventsOcrEndpointTest < Minitest::Test
     end
 
     assert last_response.ok?, out
-    row = app.settings.google_sheets.rows.first
+    row = app.settings.event_store.rows.first
     assert_equal "", row[14]
   end
 
@@ -162,8 +162,8 @@ class EventsOcrEndpointTest < Minitest::Test
     end
 
     assert last_response.ok?
-    assert_equal 1, app.settings.google_sheets.rows.length
-    assert_equal "api+ocr@service.test", app.settings.google_sheets.rows.first[1]
+    assert_equal 1, app.settings.event_store.rows.length
+    assert_equal "api+ocr@service.test", app.settings.event_store.rows.first[1]
   end
 
   def test_api_ocr_uses_bearer_policy_and_reports_model_timeout_as_retryable
@@ -184,7 +184,7 @@ class EventsOcrEndpointTest < Minitest::Test
     assert_equal 300, options_seen[:request_timeout]
     assert_equal 503, last_response.status
     assert_equal "ocr_temporarily_unavailable", JSON.parse(last_response.body)["error_code"]
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
   end
 
   def test_google_ocr_timeout_preserves_existing_error_response
@@ -202,7 +202,7 @@ class EventsOcrEndpointTest < Minitest::Test
     body = JSON.parse(last_response.body)
     assert_includes body["message"], "Erro ao analisar imagem: model timed out"
     refute body["retry_safe"]
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
   end
 
   def test_transient_ocr_errors_are_retryable_before_any_event_is_saved
@@ -226,7 +226,7 @@ class EventsOcrEndpointTest < Minitest::Test
       assert_equal "error", body["status"]
       assert_equal "ocr_temporarily_unavailable", body["error_code"]
       assert_equal "O serviço de análise está temporariamente indisponível. Tente novamente mais tarde.", body["message"]
-      assert_empty app.settings.google_sheets.rows
+      assert_empty app.settings.event_store.rows
     end
   ensure
     TestHelper.reset_network_mocks
@@ -235,7 +235,7 @@ class EventsOcrEndpointTest < Minitest::Test
   def test_failure_while_saving_events_does_not_claim_ocr_can_be_retried
     capture_io do
       stub_source_ocr [valid_event] do
-        app.settings.google_sheets.stub :append_row, ->(*) { raise RubyLLM::ServiceUnavailableError, "Write failed" } do
+        app.settings.event_store.stub :append, ->(*) { raise RubyLLM::ServiceUnavailableError, "Write failed" } do
           ImageService.stub :validate_and_process, "/tmp/test.webp" do
             AuthRegistry.stub :authenticate, {authenticated: true, email: "api@service.test", method: :api_bearer} do
               post "/events_ocr", {
@@ -275,7 +275,7 @@ class EventsOcrEndpointTest < Minitest::Test
     assert_equal "rate_limit_exceeded", body["error_code"]
     assert_includes body["message"], "Quota exceeded"
     assert_equal true, body["retry_safe"]
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
   end
 
   def test_provider_rate_limit_response_is_safe_to_retry_before_writes
@@ -301,7 +301,7 @@ class EventsOcrEndpointTest < Minitest::Test
 
     assert_equal 429, last_response.status
     assert_equal true, JSON.parse(last_response.body)["retry_safe"]
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
     assert_requested request, times: 1
   ensure
     RubyLLM.config.openai_api_key = original_key
@@ -311,7 +311,7 @@ class EventsOcrEndpointTest < Minitest::Test
   def test_rate_limit_during_save_does_not_claim_retry_is_safe
     capture_io do
       stub_source_ocr [valid_event] do
-        app.settings.google_sheets.stub :append_row, ->(*) { raise RubyLLM::RateLimitError, "Write failed" } do
+        app.settings.event_store.stub :append, ->(*) { raise RubyLLM::RateLimitError, "Write failed" } do
           ImageService.stub :validate_and_process, "/tmp/test.webp" do
             AuthRegistry.stub :authenticate, {authenticated: true, email: "api@service.test", method: :api_bearer} do
               post "/events_ocr", {event_image: Rack::Test::UploadedFile.new(__FILE__, "image/png")}
@@ -347,7 +347,7 @@ class EventsOcrEndpointTest < Minitest::Test
     assert_equal({"added" => 1, "skipped" => 1, "conflicted" => 0}, first["counts"])
     assert_equal({"added" => 0, "skipped" => 1, "conflicted" => 0}, replay["counts"])
     assert_equal "skipped", replay["outcome"]
-    assert_equal 1, app.settings.google_sheets.rows.size
+    assert_equal 1, app.settings.event_store.rows.size
   end
 
   def test_conflicting_venue_is_saved_blank_and_reported_in_the_row_result
@@ -385,12 +385,12 @@ class EventsOcrEndpointTest < Minitest::Test
       end
     end
 
-    assert_equal "", app.settings.google_sheets.rows.last[7]
-    assert_equal 2, app.settings.google_sheets.rows.size
+    assert_equal "", app.settings.event_store.rows.last[7]
+    assert_equal 2, app.settings.event_store.rows.size
     assert_requested request, times: 2
     assert_equal %w[added skipped], responses.map { |body| body.dig("results", 1, "status") }
-    assert_equal "Events!A3:S3", responses.first.dig("results", 1, "range")
-    assert_equal "Events!A3:S3", responses.last.dig("results", 1, "existing_row")
+    assert_equal "event:2", responses.first.dig("results", 1, "range")
+    assert_equal "event:2", responses.last.dig("results", 1, "existing_row")
     responses.each do |body|
       assert_equal ["Held occurrence"], body.fetch("review_items").map { |item| item.dig("candidate", "name") }
       refute body.key?("uncertain_fields")
@@ -405,20 +405,20 @@ class EventsOcrEndpointTest < Minitest::Test
 
   def test_partial_append_failure_reports_successes_and_retry_adds_only_missing_occurrences
     later_event = valid_event.merge(start_date: "04/12/2025", end_date: "04/12/2025")
-    app.settings.google_sheets.append_failure_after = 1
+    app.settings.event_store.append_failure_after = 1
     failed = submit_events([valid_event, later_event])
 
     assert_equal 503, last_response.status
     assert_equal 1, failed["counts"]["added"]
-    assert_equal "Events!A2:S2", failed["results"].first["range"]
+    assert_equal "event:1", failed["results"].first["range"]
     assert_equal "failed", failed["results"].last["status"]
 
-    app.settings.google_sheets.append_failure_after = nil
+    app.settings.event_store.append_failure_after = nil
     retried = submit_events([valid_event, later_event])
 
     assert_equal 200, last_response.status
     assert_equal({"added" => 1, "skipped" => 1, "conflicted" => 0}, retried["counts"])
-    assert_equal 2, app.settings.google_sheets.rows.size
+    assert_equal 2, app.settings.event_store.rows.size
   end
 
   def test_ocr_conflicts_are_reported_separately_from_successful_appends
@@ -434,18 +434,18 @@ class EventsOcrEndpointTest < Minitest::Test
     assert_equal({"added" => 1, "skipped" => 1, "conflicted" => 1}, body["counts"])
     assert_equal %w[conflict skipped added], body.fetch("results").map { |result| result.fetch("status") }
     assert_equal [review], body["review_items"]
-    assert_equal "Events!A2:S2", body["results"].first["candidates"].first["reference"]
-    assert_equal 2, app.settings.google_sheets.rows.size
+    assert_equal "event:1", body["results"].first["candidates"].first["reference"]
+    assert_equal 2, app.settings.event_store.rows.size
   end
 
   def test_live_read_failure_does_not_append
-    app.settings.google_sheets.read_error = "Offline"
+    app.settings.event_store.read_error = "Offline"
     body = submit_events([valid_event])
 
     assert_equal 503, last_response.status
     assert_equal "ingestion_failed", body["error_code"]
     assert_equal 0, body["counts"]["added"]
-    assert_empty app.settings.google_sheets.rows
+    assert_empty app.settings.event_store.rows
   end
 
   def test_mixed_batch_preserves_new_facts_while_skipping_covered_replays
@@ -464,6 +464,6 @@ class EventsOcrEndpointTest < Minitest::Test
     assert_equal({"added" => 0, "skipped" => 2, "conflicted" => 2}, replay["counts"])
     assert_equal batch[1][:description], replay["results"][1]["event"]["description"]
     assert_equal "+351 291 123 456", replay["results"][2]["event"]["contact_tel"]
-    assert_equal 2, app.settings.google_sheets.rows.size
+    assert_equal 2, app.settings.event_store.rows.size
   end
 end

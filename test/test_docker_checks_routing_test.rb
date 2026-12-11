@@ -54,7 +54,6 @@ class DockerChecksRoutingTest < Minitest::Test
   def test_workflow_changes_run_tests
     assert tests_required(".github/workflows/docker_checks.yml")
     assert tests_required(".github/workflows/jekyll_site.yml")
-    assert tests_required(".github/workflows/regenerate_events.yml")
   end
 
   def test_docs_only_push_with_special_filenames_skips_tests

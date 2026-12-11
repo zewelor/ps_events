@@ -14,9 +14,8 @@ class AddEventCliTest < Minitest::Test
       organizer: "Organização de teste"
     }
     environment = {
-      "GOOGLE_SPREADSHEET_ID" => nil,
-      "EVENTS_SHEET_RANGE" => nil,
-      "GOOGLE_SERVICE_ACCOUNT_JSON_BASE64" => nil
+      "GH_REPO" => nil,
+      "GH_TOKEN" => nil
     }
     command = [
       "bundle", "exec", "ruby",
@@ -41,21 +40,19 @@ class AddEventCliTest < Minitest::Test
       File.write(preload, <<~RUBY)
         require "bundler/setup"
         Bundler.require(:development)
-        require #{File.expand_path("../../lib/server/sheets_config", __dir__).inspect}
+        require #{File.expand_path("../../lib/server/add_event_service", __dir__).inspect}
         require #{File.expand_path("../../lib/server/image_service", __dir__).inspect}
-        module SheetsConfig
-          def self.missing_env_keys
-            []
+        class AddEventService
+          def add_event(event, submitter_email:, image_path:)
+            return {status: "conflict", candidates: []} if ENV.fetch("ADD_TEST_STATUS") == "conflict"
+            yield
+            {status: "added", range: "event:1"}
           end
+        end
 
-          def self.add_event_service
-            Object.new.tap do |service|
-              def service.add_event(event, submitter_email:, image_path:)
-                return {status: "conflict", candidates: []} if ENV.fetch("ADD_TEST_STATUS") == "conflict"
-                yield
-                {status: "added", range: "Events!A2:S2"}
-              end
-            end
+        class GitHubService
+          def self.ensure_image(path)
+            true
           end
         end
 
@@ -77,7 +74,7 @@ class AddEventCliTest < Minitest::Test
       event = {name: "Concerto de teste", start_date: "09/10/2026",
                description: "Concerto de teste com entrada gratuita.", category: "Música"}
       env = {"ADD_TEST_PROCESSED_PATH" => processed_path, "ADD_TEST_COPY_MARKER" => copy_marker,
-             "GH_TOKEN" => nil, "GH_REPO" => nil}
+             "GH_TOKEN" => "fixture-token", "GH_REPO" => "example/events"}
       command = ["bundle", "exec", "ruby", "-r", preload, File.expand_path("../../bin/add_event", __dir__),
         File.expand_path("../fixtures/ocr_events.png", __dir__), JSON.generate(event)]
 

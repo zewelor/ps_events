@@ -71,7 +71,7 @@ failure. `bin/ocr --json` returns validated `events` and `review_items`.
 Benchmark output contains these results inside `runs`.
 
 The benchmark makes paid provider calls unless `--dry-run` or `--score-only` is used; it never
-uploads images to GitHub or writes spreadsheet rows. `cases.json` preserves the
+uploads images to GitHub or writes event records. `cases.json` preserves the
 historical reference; `cases_v2.json` corrects source-role expectations without
 rewriting historical measurements. The separate archived-image holdout has its
 own fixed reference and is not a full-resolution upload benchmark.
@@ -113,7 +113,7 @@ curl -X POST http://localhost:4567/events_ocr \
 
 An event can be saved with its venue blank. If a later submission supplies a
 venue for the same event, verify the duplicate candidate and update the existing
-spreadsheet row with the organizer's confirmed details.
+record in `events.csv` with the organizer's confirmed details. Keep its `event_id`.
 
 ### OCR failure responses
 
@@ -125,11 +125,18 @@ messages, review data, and retry rules.
 Web ingestion endpoints share one authentication guard. Development uses the
 same local submitter identity for OCR and selected-event review without requiring
 Google sign-in. Outside development, forms/image uploads still require Google
-and the whitelist; OCR retains its Google/API Bearer authentication strategies.
+and the whitelist. OCR retains its Google/API Bearer authentication strategies.
+Use a test repository for development submissions because they write to `GH_REPO`.
 
-All ingestion paths check the live configured target and `Approved` before an
-append, with columns resolved by their headers, including links. An unavailable
-read, missing headers or malformed stored dates prevents unchecked writes.
+Form and OCR submissions read `events.csv` from the default branch of the site
+repository configured by `GH_REPO`. `GH_TOKEN` needs permission to update its
+contents. Each added event receives a permanent `event_id`. To correct an event,
+find it in a current checkout with `bundle exec ruby bin/investigate_events --id
+'<id>'`, edit the matching CSV record, and review the diff before publishing.
+Use the CSV record ID from `range`, `existing_row` or the conflict candidate.
+
+The duplicate check reads a fresh CSV snapshot at the start of ingestion. A missing
+file, invalid header, invalid ID or malformed stored date prevents an unchecked write.
 
 Already covered event content returns HTTP 200, `outcome: "skipped"`, and the
 existing row reference. Comparison normalizes valid dates, case outside URLs,
@@ -199,7 +206,7 @@ the existing GitHub image when its content matches, or publishes the processed
 file if absent. It never overwrites different content. Published references can
 still be reused after the temporary file disappears; an unpublished reference
 requires that file on the current worker. Missing images or an unconfirmed
-publication prevent the sheet append. A lost create response is reconciled with
+publication prevent the CSV append. A lost create response is reconciled with
 one remote read rather than another blind upload.
 
 `/events_ocr` removes its processed temporary image when the request finishes,
@@ -225,13 +232,10 @@ equivalent retry skips earlier successes, including lost append responses.
 CLI `bin/add_event` prints this feedback; conflicts exit with status 2. A skipped
 or conflicting event does not publish another image through these ingestion paths.
 
-Limits: this is a read-before-append check, not a transactional concurrency lock.
-Simultaneous requests can still race. There is no durable source/occurrence identity
-or automatic semantic adjudication in this change. A resized/recompressed source
-has different bytes; the same image alone cannot identify each occurrence.
-Integrating the feedback into r3x and persisting stable identities remain separate
-work. Do not automatically replay a flyer and assume wording/date changes are
-fully deduplicated. This change does not edit or hide existing sheet rows.
+Each CSV update includes the blob SHA of the snapshot checked for duplicates.
+GitHub rejects an update based on an older file version. After a conflict or an
+uncertain write, inspect the latest CSV before submitting again. Similar wording
+or date changes can still need review. The same image can belong to several events.
 
 Run the Ruby suite with `./dockerized.sh rake test` and the JavaScript unit tests
 with `node --test test/*_test.js`. Run `just e2e_install` to install Playwright
