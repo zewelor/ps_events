@@ -18,6 +18,14 @@
       "sourceType": "github",
       "computedHash": "9950757a748d490ea83a7e596db5abc007d6cd8a6b2df7a6fb5787092b9d41d9"
     },
+    "playwright-cli": {
+      "commit": "9baf0b19667cb368f5703707711b4c73a9203b85",
+      "computedHash": "96f6387ae279535deef88f8cb397c60b5bc4a3902c7f987e1b44920f746cd277",
+      "installMode": "copy",
+      "skillPath": "skills/playwright-cli/SKILL.md",
+      "source": "microsoft/playwright-cli",
+      "sourceType": "github"
+    },
     "ruby-refactor": {
       "source": "zewelor/agents-skills",
       "commit": "18b46d7600317e0ecfeb435fd052b4da52f21d2c",
