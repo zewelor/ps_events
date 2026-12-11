@@ -43,17 +43,34 @@ i `conflicted`.
 | `failed` | Operacja zakończyła się błędem. Arkusz może już zawierać wiersz, np. po utracie odpowiedzi na zapis. |
 | `not_attempted` | Pozycja następuje po błędzie i nie została wysłana do zapisu. |
 
-Przy wspólnej dacie rozpoczęcia wpisy zwykle trafiają do weryfikacji.
-Automatyczny zapis wymaga dwóch odrębnych miejsc z listy (audytorium urzędu,
-biblioteka miejska, hotel Navigator i pole golfowe), różnych kategorii i braku
-wspólnych sygnałów w tytułach, opisach, danych organizatora, godzinie
-rozpoczęcia, kontaktach i linkach. Przy różnych datach rozpoczęcia wydarzenia
-w tym samym miejscu (także pod znanym aliasem) zwykle trafiają do weryfikacji,
-jeśli ich terminy się pokrywają. Osobno nazwane wydarzenia mogą zostać zapisane,
-gdy późniejsze wydarzenie zaczyna się przed ostatnim dniem wcześniejszego
-i kończy po nim, oba mają wskazanych różnych organizatorów, a pozostałe dane
-nie sugerują korekty. Pozycja, która
-w całości mieści się w terminie programu, nadal trafia do weryfikacji.
+Kontrola najpierw szuka wśród wszystkich odczytanych wierszy wpisu, który
+pokrywa zgłoszone dane. Następnie porównuje wydarzenia o wspólnej dacie
+rozpoczęcia lub o nakładających się terminach w tym samym miejscu, również
+pod znanym aliasem. Sygnały powiązania obejmują tytuły, wzmianki w opisach,
+powtórzone opisy, organizatorów, godziny rozpoczęcia, kontakty i linki.
+Linki z opisów i osobnych pól są porównywane razem, z zachowaniem wielkości
+liter w ścieżce URL.
+
+Przy wspólnej dacie rozpoczęcia sygnałem są wspólne słowa w tytule o długości
+co najmniej czterech znaków. Przy różnych datach i nakładających się
+terminach w tym samym miejscu liczą się też krótsze słowa. Ogólny tytuł
+**Exposição** wymaga wtedy weryfikacji, a w przypadku dwóch dłuższych
+tytułów wystaw porównywane są słowa po **Exposição**.
+
+Przy braku sygnałów powiązania automatyczny zapis jest możliwy w trzech przypadkach.
+
+- Dwa jednodniowe wydarzenia tego samego dnia mają różne znane godziny
+  rozpoczęcia i kategorie. Jeśli podano obu organizatorów, muszą być różni.
+  Można pominąć jednego organizatora, jeśli drugi jest znany. Jeżeli znamy
+  godzinę zakończenia wcześniejszego wydarzenia, późniejsze zaczyna się
+  najwcześniej o tej godzinie.
+- Dwa wydarzenia zaczynają się tego samego dnia, mają różne kategorie i
+  odbywają się w dwóch odrębnych miejscach z listy (audytorium urzędu,
+  biblioteka miejska, hotel Navigator i pole golfowe).
+- Dwa wydarzenia w tym samym miejscu mają różne daty rozpoczęcia i różnych
+  znanych organizatorów. Późniejsze zaczyna się przed ostatnim dniem
+  wcześniejszego i kończy po nim. Pozycja, która w całości mieści się
+  w terminie programu, wymaga weryfikacji.
 
 `review_items` zawiera pozycje wymagające korekty OCR i pojawia się tylko
 wtedy, gdy są takie pozycje. Każda ma `reason`, opcjonalną treść `message`

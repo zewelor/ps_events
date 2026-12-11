@@ -110,10 +110,17 @@ class AddEventServiceTest < Minitest::Test
     conflict = save(later)
     save(later, distinct_from: conflict[:candidates].map { |candidate| candidate[:fingerprint] })
 
-    result = save(@event.merge(start_time: "", end_time: ""))
+    incoming = @event.merge(start_time: "", end_time: "")
+    result = save(incoming)
 
     assert_equal "conflict", result[:status]
-    assert_equal 2, result[:candidates].size
+    first, second = result[:candidates]
+    assert_equal ["Events!A2:S2", "Events!A3:S3"], result[:candidates].map { |candidate| candidate[:reference] }
+
+    pending = save(incoming, distinct_from: [first[:fingerprint]])
+
+    assert_equal "conflict", pending[:status]
+    assert_equal [second], pending[:candidates]
     assert_equal 2, @sheets.rows.size
   end
 
@@ -246,14 +253,34 @@ class AddEventServiceTest < Minitest::Test
     assert_equal 1, @sheets.rows.size
   end
 
-  def test_short_shared_title_words_still_reach_review_for_crossing_exhibitions
+  def test_short_or_generic_titles_still_reach_review_for_crossing_events
     exhibition, nativity = crossing_exhibitions
-    save(exhibition.merge(name: "Exposição de Luz"))
+    [
+      ["Exposição de Luz", "Exposição Luz"],
+      ["Festival Luz", "Ciclo Luz"],
+      ["Exposição", "Mostra de pintura"]
+    ].each do |stored_title, incoming_title|
+      setup
+      first = save(exhibition.merge(name: stored_title, description: "Trabalhos de artistas locais."))
+      result = save(nativity.merge(name: incoming_title, description: "Trabalhos em barro e madeira."))
 
-    result = save(nativity.merge(name: "Exposição Luz"))
+      assert_equal "conflict", result[:status], "#{stored_title} / #{incoming_title}"
+      assert_equal [first[:range]], result[:candidates].map { |candidate| candidate[:reference] }
+      assert_equal 1, @sheets.rows.size
+    end
+  end
+
+  def test_same_day_exhibitions_keep_the_shared_title_word
+    earlier = @event.merge(name: "Exposição Fotografia", start_time: "09:00", end_time: "10:00",
+      location: "Biblioteca Municipal", category: "Arte", organizer: "Município", description: "Mostra de fotografias.")
+    later = earlier.merge(name: "Exposição Bordados", start_time: "10:00", end_time: "11:00",
+      category: "Comunidade & Cultura", organizer: "Cooperativa Horizonte", description: "Trabalhos em tecido.")
+
+    first = save(earlier)
+    result = save(later)
 
     assert_equal "conflict", result[:status]
-    assert_equal ["Events!A2:S2"], result[:candidates].map { |candidate| candidate[:reference] }
+    assert_equal [first[:range]], result[:candidates].map { |candidate| candidate[:reference] }
     assert_equal 1, @sheets.rows.size
   end
 
@@ -353,30 +380,119 @@ class AddEventServiceTest < Minitest::Test
   end
 
   def test_camara_batch_saves_both_december_12_events_in_either_order
-    camara_december_events.permutation.each do |batch|
+    run, concert = camara_december_events
+    concert = concert.except(:organizer).merge(price_type: "Desconhecido")
+    run = run.merge(price_type: "Desconhecido")
+    [run, concert].permutation.each do |batch|
       setup
       results = save_batch(batch)
 
       assert_equal %w[added added], results.map { |result| result[:status] }, batch.map { |event| event[:name] }.join(", ")
       assert_equal batch.map { |event| event[:name] }, @sheets.rows.map { |row| row.fetch(@sheets.headers.index("name")) }
-      assert_equal %w[skipped skipped], save_batch(batch).map { |result| result[:status] }
+      assert_equal results.map { |result| ["skipped", result.fetch(:range)] },
+        save_batch(batch).map { |result| result.values_at(:status, :existing_row) }
       assert_equal 2, @sheets.rows.size
+    end
+  end
+
+  def test_camara_ocr_saves_the_concert_without_an_organizer_and_skips_a_repeat
+    run, concert = camara_december_events
+    run = run.merge(price_type: "Desconhecido")
+    @sheets.approved_rows << @sheets.headers.map { |header| run[EventDuplicateCheck::FIELD_COLUMNS.key(header)].to_s }
+    concert = concert.except(:organizer).merge(price_type: "Desconhecido", responsibility_agreement: "on")
+
+    added = save_batch([concert]).first
+    assert_equal "added", added[:status]
+    assert_equal({status: "skipped", existing_row: added[:range], index: 0}, save_batch([concert]).first)
+    assert_equal 1, @sheets.rows.size
+  end
+
+  def test_shared_phone_in_an_existing_row_with_an_apostrophe_still_requires_review
+    run, concert = camara_december_events
+    phone = "+351 291 985 289"
+    ["'#{phone}", "#{phone}'"].each do |stored_phone|
+      setup
+      stored = run.merge(contact_tel: stored_phone)
+      @sheets.approved_rows << @sheets.headers.map { |header| stored[EventDuplicateCheck::FIELD_COLUMNS.key(header)].to_s }
+      result = save(concert.except(:organizer).merge(contact_tel: "291-985-289"))
+
+      assert_equal "conflict", result[:status], stored_phone
+      assert_equal [["Approved!A2:S2", run[:name]]],
+        result[:candidates].map { |candidate| [candidate[:reference], candidate[:event][:name]] }
+      assert_empty @sheets.rows
+    end
+  end
+
+  def test_a_known_organizer_can_be_an_acronym
+    run, concert = camara_december_events
+
+    results = save_batch([run.merge(organizer: "FPN / ANM"), concert.except(:organizer)])
+
+    assert_equal %w[added added], results.map { |result| result[:status] }
+  end
+
+  def test_programme_and_concert_at_distinct_venues_conflict_with_shared_details
+    _, concert = camara_december_events
+    link = "https://example.org/programa/natal"
+    programme = {
+      name: "Programa cultural", start_date: concert[:start_date], start_time: "19:00", end_time: "22:00",
+      location: "Biblioteca Municipal", category: "Comunidade & Cultura",
+      description: "Atividades no adro."
+    }
+    concert = concert.merge(location: "Auditório da Câmara Municipal")
+
+    {
+      shared_link: [programme.merge(description: "Atividades no adro. Consulte (#{link})."), concert.merge(event_link1: link)],
+      quoted_link: [programme.merge(description: "Atividades no adro. Consulte «#{link}»."), concert.merge(event_link1: link)],
+      reused_description: [programme.merge(description: "Atividades no adro. #{concert[:description]}"), concert]
+    }.each do |scenario, pair|
+      pair.permutation.each do |batch|
+        setup
+        first, second = save_batch(batch)
+
+        assert_equal %w[added conflict], [first[:status], second[:status]], scenario
+        assert_equal [[first[:range], batch.first[:name]]],
+          second[:candidates].map { |candidate| [candidate[:reference], candidate[:event][:name]] }
+        assert_equal 1, @sheets.rows.size
+      end
+    end
+  end
+
+  def test_crossing_events_reach_review_with_a_shared_link
+    exhibition, nativity = crossing_exhibitions
+    link = "https://example.org/programa/natal"
+    exhibition = exhibition.merge(description: "Mais informações (#{link}).")
+    nativity = nativity.merge(event_link1: link)
+
+    [exhibition, nativity].permutation.each do |batch|
+      setup
+      first, second = save_batch(batch)
+
+      assert_equal %w[added conflict], [first[:status], second[:status]]
+      assert_equal [[first[:range], batch.first[:name]]],
+        second[:candidates].map { |candidate| [candidate[:reference], candidate[:event][:name]] }
+      assert_equal 1, @sheets.rows.size
     end
   end
 
   def test_camara_concert_time_and_contos_description_changes_still_reach_review
     run, concert = camara_december_events
+    concert = concert.except(:organizer)
     contos = {name: "Contos de Natal", start_date: "9/12/2026", start_time: "18:00",
-              location: "Biblioteca Municipal do Porto Santo", category: "Comunidade & Cultura",
+              location: "Biblioteca Municipal do Porto Santo", category: "Comunidade & Cultura", price_type: "Desconhecido",
+              organizer: "Câmara Municipal do Porto Santo",
               description: "Sessão de leitura e partilha de valores e histórias de Natal para adultos e crianças."}
-    save_batch([run, concert, contos])
+    @sheets.approved_rows.concat([run, concert, contos].map do |event|
+      @sheets.headers.map { |header| event[EventDuplicateCheck::FIELD_COLUMNS.key(header)].to_s }
+    end)
 
-    results = save_batch([concert.merge(start_time: "21:00"), contos.merge(description: "Sessão de leitura de contos de Natal.")])
+    revised_contos = contos.except(:organizer).merge(start_date: "09/12/2026", description: "Sessão de leitura de contos de Natal.")
+    results = save_batch([concert.merge(start_time: "21:00"), revised_contos])
 
     assert_equal %w[conflict conflict], results.map { |result| result[:status] }
-    assert_equal [["Concerto de Natal"], ["Contos de Natal"]],
-      results.map { |result| result[:candidates].map { |candidate| candidate[:event][:name] } }
-    assert_equal 3, @sheets.rows.size
+    assert_equal [[["Approved!A3:S3", "Concerto de Natal"]], [["Approved!A4:S4", "Contos de Natal"]]],
+      results.map { |result| result[:candidates].map { |candidate| [candidate[:reference], candidate[:event][:name]] } }
+    assert_empty @sheets.rows
   end
 
   def test_single_day_exception_requires_distinct_evidence
@@ -385,23 +501,35 @@ class AddEventServiceTest < Minitest::Test
     {
       missing_time: [run.except(:start_time), concert],
       same_time: [run, concert.merge(start_time: run[:start_time])],
-      missing_organizer: [run, concert.except(:organizer)],
+      missing_both_organizers: [run.except(:organizer), concert.except(:organizer)],
+      placeholder_organizer: [run.merge(organizer: "Organização por confirmar"), concert.except(:organizer)],
+      placeholder_organizer_label: [run.merge(organizer: "Organizador a anunciar"), concert.except(:organizer)],
+      undisclosed_organizer: [run.merge(organizer: "Não divulgado"), concert.except(:organizer)],
+      expressly_no_organizer: [run.merge(organizer: "Sem organizador"), concert.except(:organizer)],
+      empty_organizer_label: [run.merge(organizer: "Organização"), concert.except(:organizer)],
+      numeric_organizer: [run.merge(organizer: "00"), concert.except(:organizer)],
+      missing_organizer_marker: [run.merge(organizer: "N/D"), concert.except(:organizer)],
+      island_as_organizer: [run.merge(organizer: "Ilha do Porto Santo"), concert.except(:organizer)],
       same_category: [run, concert.merge(category: run[:category])],
       related_organizer: [run, concert.merge(organizer: "BRGYM Porto Santo")],
       alternate_title: [concert.merge(name: "Natal em Concerto", description: "Espetáculo com três grupos corais."),
         concert.merge(start_time: "21:00", category: "Comunidade & Cultura", organizer: "Casa do Povo de São Martinho")],
-      programme: [run.merge(name: "Programa cultural", description: "Atividades durante todo o dia. Às 20:00, Concerto de Natal."), concert],
+      programme: [run.merge(name: "Programa cultural", description: "Atividades durante todo o dia. Às 20:00, Concerto de Natal."),
+        concert.except(:organizer)],
       timed_programme: [run.merge(name: "Programa cultural", start_time: "19:00", end_time: "22:00", location: concert[:location],
-        description: "Atividades no adro e atuação dos grupos corais às 20h.", category: "Comunidade & Cultura"), concert],
+        description: "Atividades no adro e atuação dos grupos corais às 20h.", category: "Comunidade & Cultura"), concert.except(:organizer)],
       reused_description: [run.merge(description: "Nova hora. #{concert[:description]}"), concert],
       shared_contact: [run.merge(contact_tel: "+351 291 985 289"), concert.merge(contact_tel: "291-985-289")],
-      shared_link: [run.merge(event_link1: link), concert.merge(event_link2: link)],
+      shared_link: [run.merge(event_link1: link), concert.except(:organizer).merge(event_link2: link)],
       link_in_description: [run.merge(description: "Inscrições (#{link})."), concert.merge(event_link1: link)],
       multiday: [run, concert.merge(end_date: "13/12/2026")]
     }.each do |scenario, batch|
       setup
 
-      assert_equal %w[added conflict], save_batch(batch).map { |result| result[:status] }, scenario
+      first, second = save_batch(batch)
+
+      assert_equal %w[added conflict], [first[:status], second[:status]], scenario
+      assert_equal [first[:range]], second[:candidates].map { |candidate| candidate[:reference] }, scenario
       assert_equal 1, @sheets.rows.size, scenario
     end
   end
@@ -419,7 +547,7 @@ class AddEventServiceTest < Minitest::Test
        description: "Corrida de 5 km acompanhada por DJ, com opção de pilates e brunch após o desporto. Inscrição necessária.",
        category: "Desporto", organizer: "BRGYM"},
       {name: "Concerto de Natal", start_date: "12/12/2026", start_time: "20:00", location: "Igreja Matriz",
-       description: "Atuação do Coro Infantojuvenil, Coro do Centro Comunitário e Grupo Coral da Casa do Povo de São Martinho.",
+       description: "Atuação do Coro Infantojuvenil, do Coro do Centro Comunitário e do Grupo Coral da Casa do Povo de São Martinho.",
        category: "Música", organizer: "Junta de Freguesia do Porto Santo"}
     ]
   end
@@ -485,6 +613,7 @@ class AddEventServiceTest < Minitest::Test
     result = save(@event.merge(location: "Outro local"), distinct_from: conflict[:candidates].map { |candidate| candidate[:fingerprint] })
 
     assert_equal "conflict", result[:status]
+    assert_equal ["Events!A2:S2"], result[:candidates].map { |candidate| candidate[:reference] }
     assert_equal 1, @sheets.rows.size
   end
 

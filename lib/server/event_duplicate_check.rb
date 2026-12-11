@@ -12,6 +12,10 @@ class EventDuplicateCheck
   LINK_FIELDS = %i[event_link1 event_link2 event_link3 event_link4].freeze
   ANCILLARY_FIELDS = [:contact_email, :contact_tel, *LINK_FIELDS].freeze
   CLOCK_TIME = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
+  ORGANIZER_PLACEHOLDERS = [
+    "n d", "a anunciar", "nao divulgado", "nao divulgada", "sem organizador",
+    *Ocr::Places::PLACEHOLDERS, *Ocr::Places::GENERIC_ISLAND_NAMES
+  ].freeze
   CATEGORY_KEYS = EventValidation::SCHEMA.dig("properties", "category", "enum").map { |name| Ocr::Places.folded_key(name) }.freeze
 
   # These four venues are separate sites. Other catalogue entries can name a room,
@@ -104,8 +108,17 @@ class EventDuplicateCheck
     category, stored_category = events.map { |event| Ocr::Places.folded_key(event[:category]) }
     return false unless category != stored_category && CATEGORY_KEYS.include?(category) && CATEGORY_KEYS.include?(stored_category)
 
-    distinct_organizers?(incoming, stored) && distinct_titles?(incoming, stored) &&
-      !shared_details?(incoming, stored, description_containment: true, embedded_links: true)
+    single_day_organizers?(incoming, stored) && distinct_titles?(incoming, stored) &&
+      !shared_details?(incoming, stored)
+  end
+
+  def single_day_organizers?(incoming, stored)
+    organizers = [incoming, stored].map { |event| Ocr::Places.folded_key(event[:organizer]) }
+    return distinct_organizers?(incoming, stored) unless organizers.one?(&:empty?)
+
+    organizer = organizers.find { |name| !name.empty? }
+    organizer = organizer.sub(/\Aorganiz(?:acao|ador)(?: |\z)/, "")
+    organizer.match?(/[a-z]/) && !ORGANIZER_PLACEHOLDERS.include?(organizer)
   end
 
   def distinct_crossing?(incoming, stored)
@@ -114,7 +127,7 @@ class EventDuplicateCheck
       later[:start_date] < earlier[:end_date] && earlier[:end_date] < later[:end_date]
 
     distinct_organizers?(incoming, stored) &&
-      !shared_details?(incoming, stored, description_containment: true) && distinct_titles?(incoming, stored, crossing: true)
+      !shared_details?(incoming, stored) && distinct_titles?(incoming, stored, crossing: true)
   end
 
   def distinct_organizers?(incoming, stored)
@@ -126,16 +139,15 @@ class EventDuplicateCheck
     words.any? && stored_words.any? && (words & stored_words).empty?
   end
 
-  def shared_details?(incoming, stored, description_containment: false, embedded_links: false)
+  def shared_details?(incoming, stored)
     return true if %i[description start_time contact_email].any? { |field| same_known_value?(incoming, stored, field) }
 
     phone = review_phone(incoming[:contact_tel])
     return true if !phone.empty? && phone == review_phone(stored[:contact_tel])
-    return true if (review_links(incoming, embedded_links: embedded_links) & review_links(stored, embedded_links: embedded_links)).any?
+    return true if (review_links(incoming) & review_links(stored)).any?
 
     description, stored_description = [incoming, stored].map { |event| review_description(event[:description]) }
     return false if description.empty? || stored_description.empty?
-    return description == stored_description unless description_containment
 
     text = " #{description.join(" ")} "
     stored_text = " #{stored_description.join(" ")} "
@@ -162,9 +174,9 @@ class EventDuplicateCheck
     (title.split & stored_title.split).none? { |word| word.size >= 4 }
   end
 
-  def review_links(event, embedded_links:)
+  def review_links(event)
     links = event.values_at(*LINK_FIELDS).reject(&:empty?)
-    links.concat(event[:description].scan(%r{https?://[^\s<>]+}i).map { |link| link.sub(/[.,;!?)\]]+\z/, "") }) if embedded_links
+    links.concat(event[:description].scan(%r{https?://[^\s<>"«»“”]+}i).map { |link| link.sub(/[.,;!?)\]]+\z/, "") })
     links.map { |link| review_url(link) }
   end
 
@@ -182,7 +194,7 @@ class EventDuplicateCheck
 
   # Local Portuguese numbers may be printed with either international prefix.
   def review_phone(value)
-    value.delete(" ()-").sub(/\A00/, "+").sub(/\A\+351(?=\d{9}\z)/, "")
+    value.delete_prefix("'").delete_suffix("'").delete(" ()-").sub(/\A00/, "+").sub(/\A\+351(?=\d{9}\z)/, "")
   end
 
   def same_known_value?(incoming, stored, field)
