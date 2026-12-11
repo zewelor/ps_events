@@ -68,6 +68,7 @@
       ],
       matchPackageNames: [
         'minitest',
+        'webmock',
       ],
       automerge: true,
       automergeType: 'branch'
@@ -91,8 +92,8 @@
         'standard',
         'tzinfo-data',
         'irb',
+        'jwt',
         'mini_magick',
-        'webmock',
         'puma',
         'icalendar',
         'addressable',
