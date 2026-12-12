@@ -9,95 +9,43 @@
   timezone: 'Europe/Warsaw',
   packageRules: [
     {
-      matchManagers: [
-        'bundler',
-      ],
-      labels: [
-        'renovate/bundler',
-        'dependency/bundler',
-      ],
-    },
-    {
-      matchDatasources: [
-        'docker',
-      ],
-      matchUpdateTypes: [
-        'minor',
-      ],
-      labels: [
-        'renovate/image-release',
-        'dependency/minor',
-      ],
-    },
-    {
-      matchDatasources: [
-        'docker',
-      ],
-      matchUpdateTypes: [
-        'patch',
-      ],
+      matchManagers: ['!github-actions'],
+      matchUpdateTypes: ['minor'],
       automerge: true,
       automergeType: 'branch',
-      labels: [
-        'renovate/image-release',
-        'dependency/patch',
-      ],
     },
     {
-      matchManagers: [
-        'bundler',
-      ],
-      matchPackageNames: [
-        'ruby_llm',
-      ],
+      matchManagers: ['bundler'],
+      labels: ['renovate/bundler', 'dependency/bundler'],
+    },
+    {
+      matchDatasources: ['docker'],
+      matchUpdateTypes: ['minor'],
+      labels: ['renovate/image-release', 'dependency/minor'],
+    },
+    {
+      matchDatasources: ['docker'],
+      matchUpdateTypes: ['patch'],
+      automerge: true,
+      automergeType: 'branch',
+      labels: ['renovate/image-release', 'dependency/patch'],
+    },
+    {
+      matchManagers: ['bundler'],
+      matchPackageNames: ['ruby_llm'],
       enabled: false,
     },
     {
-      matchManagers: [
-        'bundler',
-      ],
-      matchUpdateTypes: [
-        'patch',
-      ],
-      automerge: true,
-      automergeType: 'branch'
-    },
-    {
-      matchManagers: [
-        'bundler',
-      ],
-      matchPackageNames: [
-        'minitest',
-        'webmock',
-      ],
-      automerge: true,
-      automergeType: 'branch'
-    },
-    {
-      matchManagers: [
-        'bundler',
-      ],
-      matchUpdateTypes: [
-        'patch',
-        'minor',
-      ],
+      matchManagers: ['bundler'],
+      matchUpdateTypes: ['patch'],
       automerge: true,
       automergeType: 'branch',
-      matchPackageNames: [
-        'lefthook',
-        'json-schema',
-        'rubocop-performance',
-        'ruby-lsp',
-        'amazing_print',
-        'standard',
-        'tzinfo-data',
-        'irb',
-        'jwt',
-        'mini_magick',
-        'puma',
-        'icalendar',
-        'addressable',
-      ],
+    },
+    {
+      matchManagers: ['bundler'],
+      matchPackageNames: ['minitest', 'webmock', '/^google-/', '/^googleauth/'],
+      automerge: true,
+      automergeType: 'branch',
     },
     {
       description: 'Have Renovate enforce CI before merging action updates because main has no required checks',
@@ -116,25 +64,14 @@
       matchManagers: ['github-actions'],
       matchDepTypes: ['!action', '!docker'],
       automerge: true,
-      automergeType: 'branch'
+      automergeType: 'branch',
     },
     {
       matchManagers: ['npm'],
       matchPackageNames: ['@playwright/test'],
-      matchUpdateTypes: ['patch', 'minor'],
+      matchUpdateTypes: ['patch'],
       automerge: true,
       automergeType: 'branch',
-    },
-    {
-      matchManagers: [
-        'bundler',
-      ],
-      matchPackageNames: [
-        '/^google-/',
-        '/^googleauth/',
-      ],
-      automerge: true,
-      automergeType: 'branch'
     },
   ],
 }
