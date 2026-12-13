@@ -51,6 +51,7 @@
       description: 'Have Renovate enforce CI before merging action updates because main has no required checks',
       matchManagers: ['github-actions'],
       matchDepTypes: ['action'],
+      automergeType: 'branch',
       platformAutomerge: false,
     },
     {
