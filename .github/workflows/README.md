@@ -7,7 +7,8 @@ flowchart TD
     site_push["push to site inputs on main, including events.csv"] --> jekyll["build and deploy to Cloudflare<br/>group: pages, keeps active run"]
     schedule_site["schedule / manual on main"] --> jekyll
 
-    frontend_change["push / PR touching frontend inputs<br/>or manual"] --> frontend_checks["Frontend Checks<br/>JS tests and Jekyll with Chromium"]
+    frontend_change["push / PR touching frontend inputs<br/>or manual"] --> duplicate["Frontend Checks: look up prior runs<br/>only on the first push attempt on main"]
+    duplicate -->|no matching Renovate push or lookup skipped / failed| frontend_checks["JS tests and Jekyll with Chromium"]
 
     backend_change["push / PR or manual"] --> docker_changes["Docker Checks: changes<br/>compare Git diff with BuildKit contexts<br/>excludes eligible Renovate bot PR events"]
     docker_changes -->|backend verification needed| docker_tests["tests<br/>builds local CI image"]
@@ -19,6 +20,10 @@ flowchart TD
     docker_ci --> docker_production["push_production on current default branch<br/>push image, attest digest and call webhook under shared GHCR lock"]
     docker_smoke --> docker_production
 ```
+
+## Frontend verification
+
+Skip the repeated tests on `main` only when the latest successful match is a push from a `renovate/` branch in this repository at the exact same commit. A failed lookup remains visible and the tests still run. PRs, branch pushes outside `main`, reruns and manual runs keep their full checks.
 
 ## Site publication
 
