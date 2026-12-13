@@ -25,7 +25,38 @@ defaults:
     shell: bash
 
 jobs:
+  duplicate:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.match.outputs.skip }}
+    steps:
+      - id: lookup
+        uses: fkirc/skip-duplicate-actions@68d9818f695f5790eaca026a4c1531c4985ccc4b # v5.3.3
+        with:
+          concurrent_skipping: 'never'
+      # A PR can report the same tree but test a merge commit. Jekyll embeds the checkout SHA.
+      - id: match
+        if: steps.lookup.outputs.should_skip == 'true'
+        env:
+          PREVIOUS: ${{ steps.lookup.outputs.skipped_by }}
+        run: |
+          set -euo pipefail
+          jq -r '
+            env.GITHUB_REF == "refs/heads/main" and
+            .event == "push" and .conclusion == "success" and
+            .repo == env.GITHUB_REPOSITORY and .commitHash == env.GITHUB_SHA and
+            ((.branch // "") | startswith("renovate/"))
+            | "skip=\(.)"
+          ' <<< "$PREVIOUS" >> "$GITHUB_OUTPUT"
+
   tests:
+    needs: duplicate
+    if: "!cancelled() && needs.duplicate.outputs.skip != 'true'"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
