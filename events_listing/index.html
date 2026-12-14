@@ -199,5 +199,5 @@ image: /assets/index_image.png
   </div>
 </div>
 {% include aviso.html %}
-<script src="{{ '/assets/js/event-filter.js' | relative_url }}" defer></script>
-<script src="{{ '/assets/js/calendar-toggle.js' | relative_url }}" defer></script>
+<script src="{{ '/assets/js/event-filter.js' | relative_url }}?v={% cache_bust_param %}" defer></script>
+<script src="{{ '/assets/js/calendar-toggle.js' | relative_url }}?v={% cache_bust_param %}" defer></script>

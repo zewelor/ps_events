@@ -32,7 +32,7 @@ if (workbox) {
     // Omit the index page from precaching to avoid cache-first behaviour
     { url: '/offline.html', revision: '{% cache_bust_param %}' },
     { url: '/assets/site.webmanifest', revision: '{% cache_bust_param %}' },
-    { url: '/assets/css/styles.css', revision: '{% cache_bust_param %}' }
+    { url: '/assets/css/styles.css?v={% cache_bust_param %}', revision: null }
   ];
 
   // Enable navigation preload for better performance

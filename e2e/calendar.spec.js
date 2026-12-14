@@ -24,6 +24,19 @@ test.beforeEach(async ({page}) => {
   await page.getByRole('button', {name: 'Mostrar calendário'}).tap();
 });
 
+test('calendar scripts and offline styles share the page’s asset version', async ({page}) => {
+  // Returning visitors can still have a cache-first worker from the previous release.
+  const stylesheet = await page.locator('link[rel="stylesheet"]').getAttribute('href');
+  const version = new URL(stylesheet, page.url()).searchParams.get('v');
+  expect(version).toBeTruthy();
+  const worker = await page.request.get('/sw.js');
+  expect(await worker.text()).toContain(stylesheet);
+  const scripts = await page.locator('script[src]').evaluateAll(nodes => nodes.map(node => node.getAttribute('src')));
+  for (const script of ['calendar', 'calendar-toggle', 'event-filter']) {
+    expect(scripts).toContain(`/assets/js/${script}.js?v=${version}`);
+  }
+});
+
 test('a busy day keeps all category dots within its own button', async ({page}) => {
   const day = page.locator('.cal-day[data-date="2099-04-15"]');
   const dots = day.locator('.calendar-event-dot');
