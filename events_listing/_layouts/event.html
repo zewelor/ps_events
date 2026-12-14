@@ -3,10 +3,10 @@ layout: default
 ---
 
 <article class="card p-6 max-w-4xl mx-auto">
-  <h1 class="page-title text-center">{{ page._name | escape }}</h1>
+  <h1 id="event-title" class="page-title text-center">{{ page._name | escape }}</h1>
   <div class="text-center mb-6">
     {% if page.image and page.image != "" %}
-      <a href="{{ page.image | relative_url | escape }}" target="_blank" id="event-image-link" class="inline-block relative group">
+      <a href="{{ page.image | relative_url | escape }}" target="_blank" id="event-image-link" aria-haspopup="dialog" class="inline-block relative group">
         <img
           id="event-image"
           src="{{ page.image | relative_url | escape }}"
@@ -27,18 +27,18 @@ layout: default
           </div>
         </div>
       </a>
-      <div id="image-modal" class="hidden fixed inset-0 z-50 items-center justify-center">
-        <div id="image-overlay" class="absolute inset-0 bg-black/70"></div>
-        <div class="relative max-w-full flex flex-col items-center">
-          <button id="close-image-modal" class="navigation-button mb-2 self-end">Fechar</button>
-          <img
-            id="modal-image"
-            src="{{ page.image | relative_url | escape }}"
-            alt="{{ page._name | escape }}"
-            class="rounded-lg h-auto max-w-[95vw] max-h-[calc(95vh-3rem)]"
-          />
-        </div>
-      </div>
+      <dialog id="image-modal" aria-labelledby="event-title" closedby="any"
+              class="m-auto max-w-[95vw] max-h-[95dvh] bg-transparent overscroll-contain backdrop:bg-black/70 backdrop:overflow-hidden backdrop:overscroll-contain">
+        <form method="dialog" class="mb-2 text-right">
+          <button id="close-image-modal" autofocus class="navigation-button min-h-11">Fechar</button>
+        </form>
+        <img
+          id="modal-image"
+          src="{{ page.image | relative_url | escape }}"
+          alt="{{ page._name | escape }}"
+          class="rounded-lg max-w-[95vw]"
+        />
+      </dialog>
     {% endif %}
   </div>
   <div class="bg-blue-50 p-6 rounded-xl shadow-md mb-6">
@@ -233,50 +233,34 @@ function showCopySuccess() {
 document.addEventListener('DOMContentLoaded', () => {
   const imageLink = document.getElementById('event-image-link');
   const imageModal = document.getElementById('image-modal');
-  const modalImage = document.getElementById('modal-image');
-  const overlay = document.getElementById('image-overlay');
-  const closeBtn = document.getElementById('close-image-modal');
-  let previousOverflow = '';
-  let previousScrollbarGutter = '';
+  if (!imageModal) return;
 
+  const modalImage = document.getElementById('modal-image');
   function sizeModalImage() {
-    if (modalImage?.naturalWidth && modalImage.naturalHeight) {
+    if (modalImage.naturalWidth && modalImage.naturalHeight) {
       const ratio = modalImage.naturalWidth / modalImage.naturalHeight;
-      modalImage.style.width = `min(95vw, calc((95vh - 3rem) * ${ratio}))`;
+      // Reserve the close button and its margin above the poster.
+      modalImage.style.width = `calc((95dvh - 3.25rem) * ${ratio})`;
     }
   }
 
-  modalImage?.addEventListener('load', sizeModalImage);
+  modalImage.addEventListener('load', sizeModalImage);
   sizeModalImage();
 
-  function closeModal() {
-    if (imageModal && !imageModal.classList.contains('hidden')) {
-      imageModal.classList.add('hidden');
-      imageModal.classList.remove('flex');
-      document.documentElement.style.overflow = previousOverflow;
-      document.documentElement.style.scrollbarGutter = previousScrollbarGutter;
-    }
-  }
+  imageLink.addEventListener('click', (event) => {
+    event.preventDefault();
+    imageModal.showModal();
+  });
 
-  if (imageLink && imageModal) {
-    imageLink.addEventListener('click', (e) => {
-      e.preventDefault();
-      previousOverflow = document.documentElement.style.overflow;
-      previousScrollbarGutter = document.documentElement.style.scrollbarGutter;
-      document.documentElement.style.overflow = 'hidden';
-      document.documentElement.style.scrollbarGutter = 'auto';
-      imageModal.classList.remove('hidden');
-      imageModal.classList.add('flex');
+  if (!('closedBy' in imageModal)) {
+    imageModal.addEventListener('click', (event) => {
+      if (event.target !== imageModal) return;
+      const {left, right, top, bottom} = imageModal.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+        imageModal.close();
+      }
     });
   }
-
-  overlay?.addEventListener('click', closeModal);
-  closeBtn?.addEventListener('click', closeModal);
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      closeModal();
-    }
-  });
 });
 </script>
 

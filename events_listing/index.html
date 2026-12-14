@@ -41,22 +41,25 @@ image: /assets/index_image.png
       </button>
     </div>
   </div>
-  <button id="calendar-toggle" class="navigation-button lg:hidden mb-4 w-full">
+  <button id="calendar-toggle" aria-controls="calendar-wrapper" class="navigation-button lg:hidden mb-4 w-full">
     Mostrar calendário
   </button>
   <div id="calendar-wrapper" class="hidden lg:block">
     {% include calendar.html %}
   </div>
 
-  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 auto-rows-fr gap-6">
+  <p role="status" class="body-text text-center">
+    <span id="no-events" {% if future_events.size > 0 %}hidden{% endif %}>Não há eventos para mostrar.</span>
+  </p>
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
     {% assign sorted_events = future_events %}
     {% for event in sorted_events %}
     {% assign meta = event.category | category_metadata %}
     <div class="event-card" data-date="{{ event['start_date'] | date: '%Y-%m-%d' }}" data-end-date="{{ event['end_date'] | default: event['start_date'] | date: '%Y-%m-%d' }}" data-category="{{ event.category | default: 'Evento' | escape }}" data-category-color="{{ meta.color }}">
       <div class="p-6 flex flex-col flex-grow">
         <div> <!-- Content wrapper -->
-          <h2 class="text-xl font-semibold text-[var(--color-text-primary)] mb-2 h-14" title="{{ event['name'] | escape }}">
-            <a href="{{ '/events/' | append: event.page_slug | escape }}" class="hover:text-[var(--color-text-muted)] line-clamp-2">
+          <h2 class="text-xl font-semibold text-[var(--color-text-primary)] mb-2 min-h-14 wrap-anywhere">
+            <a href="{{ '/events/' | append: event.page_slug | escape }}" class="hover:text-[var(--color-text-muted)]">
               {{ event["name"] | escape }}
             </a>
           </h2>
@@ -72,7 +75,7 @@ image: /assets/index_image.png
           </div>
           {% endif %}
         </div>
-        <a href="{{ '/events/' | append: event.page_slug | escape }}" class="navigation-button w-full sm:w-auto py-3">Saiba mais</a>
+        <a href="{{ '/events/' | append: event.page_slug | escape }}" class="navigation-button mt-auto w-full sm:w-auto py-3">Saiba mais</a>
       </div>
       <div style="background-color: {{ meta.color }};" class="h-2"></div>
     </div>

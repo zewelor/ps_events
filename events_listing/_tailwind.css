@@ -44,7 +44,7 @@
 }
 
 @utility btn--inactive {
-  @apply bg-[var(--color-buttons)] text-white hover:bg-[var(--color-buttons-hover)];
+  @apply bg-[var(--color-buttons)] text-[var(--color-text-primary)] hover:bg-[var(--color-buttons)]/80;
 }
 
 @utility btn--active {
@@ -73,25 +73,31 @@
 
 /* Calendar navigation buttons */
 .calendar-nav-btn {
-  @apply btn inline-flex h-10 w-10 items-center justify-center rounded-full bg-[var(--color-buttons)] text-white hover:bg-[var(--color-buttons-hover)] ring-1 ring-black/5;
+  @apply btn btn--inactive relative inline-flex size-10 items-center justify-center rounded-full ring-1 ring-black/5 after:absolute after:size-11;
 }
 
 /* Calendar range button styles */
 .range-btn {
-  @apply btn rounded-full px-4 py-2 text-sm font-semibold w-full sm:w-auto;
+  @apply btn rounded-full px-4 py-2 text-sm font-semibold w-full sm:w-auto max-sm:min-h-11 pointer-coarse:min-h-11;
 }
 
 .cal-day {
-  @apply min-h-[3.75rem] w-full flex flex-col items-center justify-between gap-1.5 px-2.5 py-2.5 bg-white text-[var(--color-text-primary)] hover:bg-[var(--color-buttons)]/10 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-buttons)];
+  @apply min-h-[3.75rem] w-full flex flex-col items-center justify-between gap-1.5 px-2.5 py-2.5 bg-white text-[var(--color-text-primary)] hover:bg-[var(--color-buttons)]/10;
   @apply transition-all duration-200 ease-out;
 }
 
-.cal-day:hover {
-  @apply transform scale-105 z-10 shadow-md border-gray-200;
+.cal-day:focus-visible, .week-btn:focus-visible {
+  @apply outline-2 -outline-offset-2 outline-current;
+}
+
+@media (hover: hover) {
+  .cal-day:hover {
+    @apply transform scale-105 z-10 shadow-md border-gray-200;
+  }
 }
 
 .cal-day.is-today {
-  @apply font-bold border-2 border-[var(--color-buttons)] text-[var(--color-buttons)];
+  @apply font-bold border-2 border-[var(--color-buttons)];
 }
 
 .cal-day.selected.is-today {
@@ -169,7 +175,7 @@
 
 /* Active week selector */
 .week-btn--active {
-  @apply bg-[var(--color-selected-filter)] text-white shadow-inner;
+  @apply btn--active shadow-inner;
 }
 
 /* Calendar headers*/
@@ -190,24 +196,17 @@
 }
 
 .calendar-event-dots {
-  @apply flex items-center justify-center gap-1 pt-1;
+  @apply flex flex-wrap max-w-full items-center justify-center gap-1 pt-1;
 }
 
 .calendar-event-dot {
-  @apply inline-flex items-center justify-center rounded-full border-2 border-white shadow-sm;
-  width: 0.75rem;
-  height: 0.75rem;
-  min-width: 0.75rem;
-  min-height: 0.75rem;
+  @apply size-3 shrink-0 rounded-full border-2 border-white;
   box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.12), 0 2px 4px rgba(15, 23, 42, 0.08);
 }
 
 @media (min-width: 1024px) {
   .calendar-event-dot {
-    width: 1.125rem;
-    height: 1.125rem;
-    min-width: 1.125rem;
-    min-height: 1.125rem;
+    @apply size-[1.125rem];
     box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.12), 0 3px 6px rgba(15, 23, 42, 0.1);
   }
 }
@@ -222,16 +221,12 @@
     width: 1.9rem;
   }
 
-  .range-btn {
-    @apply text-sm font-semibold;
-  }
-
   .calendar-grid {
     grid-template-columns: 1.75rem repeat(7, minmax(0, 1fr));
   }
 
   .cal-day {
-    @apply min-h-[3.25rem] gap-1 px-2 py-2;
+    @apply min-h-[3.25rem] gap-1 px-px py-2;
   }
 
   .calendar-day-number {
@@ -247,12 +242,11 @@
   }
 
   .calendar-event-dots {
-    @apply gap-1.5;
+    @apply w-6 gap-0.5;
   }
 
   .calendar-event-dot {
-    width: 0.6rem;
-    height: 0.6rem;
+    @apply size-2.5 border;
   }
 
   .calendar-event-spacer {
@@ -269,5 +263,3 @@
     padding-bottom: 0.4rem;
   }
 }
-
-/* Today indicator: JS sets no class, so style via data-date equals today using attribute selector in runtime? Not possible in CSS. Leave for future JS enhancement. */

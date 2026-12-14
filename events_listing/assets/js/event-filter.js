@@ -6,6 +6,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const categorySelect = document.getElementById('category-select');
   const categoryOptions = categorySelect ? categorySelect.querySelectorAll('option') : [];
   const clearAllBtn = document.getElementById('clear-all-filters');
+  const noEvents = document.getElementById('no-events');
   const logoLink = document.getElementById('logo-link');
   const events = eventCards.map(card => ({
     element: card,
@@ -48,24 +49,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function filterEvents(shouldUpdateCounts = true) {
     const applyCategory = selectedCategory !== 'all';
-    const applyRange = selectedRange !== null;
 
     // Always update counts when requested so reset restores full counts too
     if (shouldUpdateCounts) updateCategoryCounts();
     updateClearButtonVisibility();
-    // If no filters are applied, ensure all events are shown
-    if (!applyCategory && !applyRange) {
-      events.forEach(event => {
-        event.element.style.display = 'flex';
-      });
-      return;
-    }
 
+    let hasMatches = false;
     events.forEach(event => {
       const matchCategory = !applyCategory || event.category === selectedCategory;
-      const matchDate = !applyRange || overlapsSelectedRange(event);
-      event.element.style.display = matchCategory && matchDate ? 'flex' : 'none';
+      const matches = matchCategory && overlapsSelectedRange(event);
+      event.element.hidden = !matches;
+      if (matches) hasMatches = true;
     });
+    noEvents.hidden = hasMatches;
   }
 
   function updateClearButtonVisibility() {

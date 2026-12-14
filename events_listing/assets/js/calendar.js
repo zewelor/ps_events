@@ -18,6 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }));
 
   const today = new Date();
+  const dayLabel = new Intl.DateTimeFormat('pt-PT', { dateStyle: 'full' });
   let currentYear = today.getFullYear();
   let currentMonth = today.getMonth();
   let selectedRange = null; // {start, end}
@@ -93,8 +94,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function buildCalendar(year, month) {
     const monthName = new Date(year, month).toLocaleString('pt-PT', { month: 'long', year: 'numeric' });
+    const todayISO = formatISO(new Date());
     titleEl.textContent = `${monthName}`;
-    calendarEl.innerHTML = '';
+    calendarEl.replaceChildren();
 
     const daysOfWeek = ['', 'Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
     daysOfWeek.forEach(dayName => {
@@ -143,9 +145,11 @@ document.addEventListener('DOMContentLoaded', () => {
         cell.type = 'button';
         cell.className = 'cal-day';
         cell.dataset.date = dateStr;
+        cell.setAttribute('aria-label', dayLabel.format(date));
         cell.innerHTML = `<span class="calendar-day-number">${date.getDate()}</span>`;
-        if (dateStr === formatISO(new Date())) {
+        if (dateStr === todayISO) {
           cell.classList.add('is-today');
+          cell.setAttribute('aria-current', 'date');
         }
         if (date.getMonth() !== month) {
           cell.querySelector('.calendar-day-number').classList.add('text-gray-400', 'font-normal');

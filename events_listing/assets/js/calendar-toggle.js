@@ -8,7 +8,9 @@
     if (!toggleBtn || !calendarWrapper) return;
 
     function updateText() {
-      toggleBtn.textContent = calendarWrapper.classList.contains('hidden') ? 'Mostrar calendário' : 'Esconder calendário';
+      const expanded = !calendarWrapper.classList.contains('hidden');
+      toggleBtn.setAttribute('aria-expanded', expanded);
+      toggleBtn.textContent = expanded ? 'Esconder calendário' : 'Mostrar calendário';
     }
 
     toggleBtn.addEventListener('click', () => {
