@@ -1,22 +1,28 @@
 {
-  "version": 2,
   "skills": {
     "ai-seo": {
-      "source": "coreyhaines31/marketingskills",
-      "sourceType": "github",
+      "computedHash": "d94ac79e3245440db050147a1e4f43513ff694ac62951b582e106e8f96302131",
       "skillPath": "skills/ai-seo/SKILL.md",
-      "computedHash": "d94ac79e3245440db050147a1e4f43513ff694ac62951b582e106e8f96302131"
+      "source": "coreyhaines31/marketingskills",
+      "sourceType": "github"
     },
     "copy-editing": {
-      "source": "coreyhaines31/marketingskills",
-      "sourceType": "github",
+      "computedHash": "6d3690c3d4f6cbb59f0b32c6010afe9dbd35ef1653e0c447e8558edf731d34b7",
       "skillPath": "skills/copy-editing/SKILL.md",
-      "computedHash": "6d3690c3d4f6cbb59f0b32c6010afe9dbd35ef1653e0c447e8558edf731d34b7"
+      "source": "coreyhaines31/marketingskills",
+      "sourceType": "github"
     },
     "frontend-skill": {
+      "computedHash": "9950757a748d490ea83a7e596db5abc007d6cd8a6b2df7a6fb5787092b9d41d9",
       "source": "openai/skills",
-      "sourceType": "github",
-      "computedHash": "9950757a748d490ea83a7e596db5abc007d6cd8a6b2df7a6fb5787092b9d41d9"
+      "sourceType": "github"
+    },
+    "modern-web-guidance": {
+      "commit": "583b65a74d801452949eee62242c1e432b804b1e",
+      "computedHash": "43dcfbde51ea1f9a77ba9bc5ff3ab80bd7326fcc3a2551e0a06b8e99643f0fbd",
+      "skillPath": "skills/modern-web-guidance/SKILL.md",
+      "source": "GoogleChrome/modern-web-guidance",
+      "sourceType": "github"
     },
     "playwright-cli": {
       "commit": "9baf0b19667cb368f5703707711b4c73a9203b85",
@@ -27,17 +33,18 @@
       "sourceType": "github"
     },
     "ruby-refactor": {
-      "source": "zewelor/agents-skills",
       "commit": "18b46d7600317e0ecfeb435fd052b4da52f21d2c",
-      "sourceType": "github",
+      "computedHash": "95e72ed59ff1297a2f9a92e96f554f6c789943dc0e90c914293cc6c76c82f673",
       "skillPath": "skills/ruby-refactor/SKILL.md",
-      "computedHash": "95e72ed59ff1297a2f9a92e96f554f6c789943dc0e90c914293cc6c76c82f673"
+      "source": "zewelor/agents-skills",
+      "sourceType": "github"
     },
     "seo-audit": {
-      "source": "coreyhaines31/marketingskills",
-      "sourceType": "github",
+      "computedHash": "b81c7e311eca5c1cfde0f765a4864da5ebf14fcecc5a86ebb4f28a9cd24a9931",
       "skillPath": "skills/seo-audit/SKILL.md",
-      "computedHash": "b81c7e311eca5c1cfde0f765a4864da5ebf14fcecc5a86ebb4f28a9cd24a9931"
+      "source": "coreyhaines31/marketingskills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
