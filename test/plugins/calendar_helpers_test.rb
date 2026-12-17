@@ -176,6 +176,8 @@ class TestCalendarHelpers < Minitest::Test
       "end_time" => "02:00"
     )
 
+    google_dates = URI.decode_www_form(URI.parse(google_calendar_url(event)).query).to_h.fetch("dates")
+    assert_equal "20260729T190000/20260730T020000", google_dates
     parsed_event = Icalendar::Calendar.parse(event_to_ics(event)).first.events.first
     assert_equal DateTime.new(2026, 7, 29, 19, 0, 0), parsed_event.dtstart.value
     assert_equal DateTime.new(2026, 7, 30, 2, 0, 0), parsed_event.dtend.value
@@ -253,7 +255,7 @@ class TestCalendarHelpers < Minitest::Test
     refute_includes url, "Z"
   end
 
-  # Default end time tests
+  # Events without an end time
   def test_google_calendar_url_with_start_time_no_end_time
     event_no_end = {
       "_name" => "Event No End",
@@ -266,10 +268,7 @@ class TestCalendarHelpers < Minitest::Test
     }
 
     [nil, ""].each do |end_time|
-      url = google_calendar_url(event_no_end.merge("end_time" => end_time))
-      assert url.start_with?("https://www.google.com/calendar/render?")
-      assert_includes url, "20251201T143000%2F20251201T235900"
-      assert_includes url, "Event+No+End"
+      assert_empty google_calendar_url(event_no_end.merge("end_time" => end_time))
     end
   end
 
@@ -288,9 +287,19 @@ class TestCalendarHelpers < Minitest::Test
     assert_includes ics, "BEGIN:VEVENT"
     assert_includes ics, "SUMMARY:Event No End"
     assert_includes ics, "DTSTART:20251201T100000"
-    assert_includes ics, "DTEND:20251201T235900"
+    refute_includes ics, "DTEND"
     # Should contain times, not VALUE=DATE format since it's not a full-day event
     refute_includes ics, "VALUE=DATE"
+  end
+
+  def test_ics_data_uri_preserves_literal_plus_and_spaces
+    event = @event.merge("location" => "Praça + Jardim")
+    uri = event_ics_data_uri(event)
+    prefix = "data:text/calendar;charset=utf-8,"
+    assert uri.start_with?(prefix)
+    ics = URI::DEFAULT_PARSER.unescape(uri.delete_prefix(prefix))
+    parsed = Icalendar::Calendar.parse(ics).first.events.first
+    assert_equal "Praça + Jardim", parsed.location
   end
 
   def test_google_calendar_url_no_start_time_returns_empty
