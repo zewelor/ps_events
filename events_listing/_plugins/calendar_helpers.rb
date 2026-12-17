@@ -22,10 +22,7 @@ module Jekyll
         # For full-day events, use date format YYYYMMDD
         dates_param = "#{format_google_date(start_date)}/#{format_google_date(end_date + 1)}"
       else
-        return "" unless start_time
-
-        # If no end time, default to 23:59 on the same day as start time
-        end_time ||= default_end_time(start_time)
+        return "" unless start_time && end_time
 
         dates_param = "#{format_google_time(start_time)}/#{format_google_time(end_time)}"
       end
@@ -62,9 +59,7 @@ module Jekyll
         end
       elsif start_time
         ev.dtstart = start_time
-        # If no end time, default to 23:59 on the same day as start time
-        end_time ||= default_end_time(start_time)
-        ev.dtend = end_time
+        ev.dtend = end_time if end_time
       end
 
       ev.summary = event["_name"].to_s.strip
@@ -73,6 +68,11 @@ module Jekyll
       cal.add_event(ev)
       cal.publish
       cal.to_ical
+    end
+
+    def event_ics_data_uri(event)
+      encoded = URI.encode_www_form_component(event_to_ics(event)).gsub("+", "%20")
+      "data:text/calendar;charset=utf-8,#{encoded}"
     end
 
     private
@@ -116,11 +116,6 @@ module Jekyll
 
     def format_google_date(d)
       d.strftime("%Y%m%d")
-    end
-
-    def default_end_time(start_time)
-      # Set end time to 23:59 on the same day as start time
-      Time.new(start_time.year, start_time.month, start_time.day, 23, 59, 0)
     end
   end
 end
