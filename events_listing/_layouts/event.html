@@ -120,13 +120,23 @@ layout: default
       Adicionar ao Calendário
     </h2>
     <div class="flex flex-col sm:flex-row gap-3">
-      <a href="{{ page | google_calendar_url }}" target="_blank" rel="noopener noreferrer" class="flex items-center justify-center flex-1 navigation-button">
+      {% assign google_calendar_link = page | google_calendar_url %}
+      {% if google_calendar_link != "" %}
+      <a href="{{ google_calendar_link | escape }}" target="_blank" rel="noopener noreferrer" class="flex items-center justify-center flex-1 navigation-button">
         Google Calendar
       </a>
-      <a href="data:text/calendar;charset=utf-8,{{ page | event_to_ics | url_encode }}" download="{{ page._name | slugify }}.ics" class="flex items-center justify-center flex-1 navigation-button">
+      {% endif %}
+      <a href="{{ page | event_ics_data_uri }}" download="{{ page._name | slugify }}.ics" class="flex items-center justify-center flex-1 navigation-button">
+        {% if google_calendar_link == "" and page.start_time != blank %}
+        Descarregar início (.ics)
+        {% else %}
         Apple Calendar
+        {% endif %}
       </a>
     </div>
+    {% if google_calendar_link == "" and page.start_time != blank %}
+    <p class="mt-2 text-sm">A hora de fim não está indicada.</p>
+    {% endif %}
   </div>
 
   <!-- Sharing Section -->
