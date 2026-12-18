@@ -6,10 +6,18 @@ module Jekyll
     require "uri"
     require "icalendar"
 
+    DEFAULT_CALENDAR_DURATION = 60 * 60
+
+    def calendar_notice(event)
+      return unless default_calendar_duration?(event)
+
+      "A hora de fim não foi indicada. O calendário reserva 1 hora por defeito."
+    end
+
     # Generate a Google Calendar URL for an event hash
     def google_calendar_url(event, timezone = "Europe/Lisbon")
       start_time = parse_time(event["start_date"], event["start_time"])
-      end_time = event_end_time(event)
+      end_time = event_end_time(event, start_time)
 
       # Handle full-day events (when both times are empty)
       is_full_day = is_full_day_event?(event)
@@ -31,7 +39,7 @@ module Jekyll
         action: "TEMPLATE",
         text: event["_name"].to_s.strip,
         dates: dates_param,
-        details: event["description"].to_s.strip,
+        details: calendar_description(event),
         location: event["location"].to_s.strip,
         ctz: timezone
       }
@@ -41,7 +49,7 @@ module Jekyll
     # Generate an ICS string for an event hash
     def event_to_ics(event)
       start_time = parse_time(event["start_date"], event["start_time"])
-      end_time = event_end_time(event)
+      end_time = event_end_time(event, start_time)
 
       # Handle full-day events (when both times are empty)
       is_full_day = is_full_day_event?(event)
@@ -64,7 +72,7 @@ module Jekyll
 
       ev.summary = event["_name"].to_s.strip
       ev.location = event["location"].to_s.strip
-      ev.description = event["description"].to_s.strip
+      ev.description = calendar_description(event)
       cal.add_event(ev)
       cal.publish
       cal.to_ical
@@ -77,7 +85,17 @@ module Jekyll
 
     private
 
-    def event_end_time(event)
+    def default_calendar_duration?(event)
+      !event["start_time"].to_s.strip.empty? && event["end_time"].to_s.strip.empty?
+    end
+
+    def calendar_description(event)
+      [event["description"].to_s.strip, calendar_notice(event)].compact.reject(&:empty?).join("\n\n")
+    end
+
+    def event_end_time(event, start_time)
+      return start_time + DEFAULT_CALENDAR_DURATION if start_time && default_calendar_duration?(event)
+
       end_date = event["end_date"]
       end_date = event["start_date"] if end_date.nil? || end_date.to_s.strip.empty?
       parse_time(end_date, event["end_time"])

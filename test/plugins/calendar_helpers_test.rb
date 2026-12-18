@@ -255,41 +255,20 @@ class TestCalendarHelpers < Minitest::Test
     refute_includes url, "Z"
   end
 
-  # Events without an end time
-  def test_google_calendar_url_with_start_time_no_end_time
-    event_no_end = {
-      "_name" => "Event No End",
-      "start_date" => "01/12/2025",
-      "start_time" => "14:30",
-      "end_date" => "",
-      "end_time" => "",
-      "description" => "Event with no end time",
-      "location" => "location"
-    }
+  def test_calendar_exports_reserve_one_hour_across_new_year_when_end_is_unknown
+    event = @event.merge("start_date" => "31/12/2026", "start_time" => "23:15", "end_date" => "")
+    notice = "A hora de fim não foi indicada. O calendário reserva 1 hora por defeito."
 
     [nil, ""].each do |end_time|
-      assert_empty google_calendar_url(event_no_end.merge("end_time" => end_time))
+      event["end_time"] = end_time
+      params = URI.decode_www_form(URI.parse(google_calendar_url(event)).query).to_h
+      assert_equal "20261231T231500/20270101T001500", params["dates"]
+      assert_equal "Desc\n\n#{notice}", params["details"]
+
+      ics = Icalendar::Calendar.parse(event_to_ics(event)).first.events.first
+      assert_equal DateTime.new(2027, 1, 1, 0, 15), ics.dtend.value
+      assert_equal params["details"], ics.description.to_s
     end
-  end
-
-  def test_event_to_ics_with_start_time_no_end_time
-    event_no_end = {
-      "_name" => "Event No End",
-      "start_date" => "01/12/2025",
-      "start_time" => "10:00",
-      "end_date" => "",
-      "end_time" => "",
-      "description" => "Event with no end time",
-      "location" => "location"
-    }
-
-    ics = event_to_ics(event_no_end)
-    assert_includes ics, "BEGIN:VEVENT"
-    assert_includes ics, "SUMMARY:Event No End"
-    assert_includes ics, "DTSTART:20251201T100000"
-    refute_includes ics, "DTEND"
-    # Should contain times, not VALUE=DATE format since it's not a full-day event
-    refute_includes ics, "VALUE=DATE"
   end
 
   def test_ics_data_uri_preserves_literal_plus_and_spaces
