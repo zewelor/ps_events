@@ -176,6 +176,8 @@ class TestCalendarHelpers < Minitest::Test
       "end_time" => "02:00"
     )
 
+    google_dates = URI.decode_www_form(URI.parse(google_calendar_url(event)).query).to_h.fetch("dates")
+    assert_equal "20260729T190000/20260730T020000", google_dates
     parsed_event = Icalendar::Calendar.parse(event_to_ics(event)).first.events.first
     assert_equal DateTime.new(2026, 7, 29, 19, 0, 0), parsed_event.dtstart.value
     assert_equal DateTime.new(2026, 7, 30, 2, 0, 0), parsed_event.dtend.value
@@ -253,44 +255,30 @@ class TestCalendarHelpers < Minitest::Test
     refute_includes url, "Z"
   end
 
-  # Default end time tests
-  def test_google_calendar_url_with_start_time_no_end_time
-    event_no_end = {
-      "_name" => "Event No End",
-      "start_date" => "01/12/2025",
-      "start_time" => "14:30",
-      "end_date" => "",
-      "end_time" => "",
-      "description" => "Event with no end time",
-      "location" => "location"
-    }
+  def test_calendar_exports_reserve_one_hour_across_new_year_when_end_is_unknown
+    event = @event.merge("start_date" => "31/12/2026", "start_time" => "23:15", "end_date" => "")
+    notice = "A hora de fim não foi indicada. O calendário reserva 1 hora por defeito."
 
     [nil, ""].each do |end_time|
-      url = google_calendar_url(event_no_end.merge("end_time" => end_time))
-      assert url.start_with?("https://www.google.com/calendar/render?")
-      assert_includes url, "20251201T143000%2F20251201T235900"
-      assert_includes url, "Event+No+End"
+      event["end_time"] = end_time
+      params = URI.decode_www_form(URI.parse(google_calendar_url(event)).query).to_h
+      assert_equal "20261231T231500/20270101T001500", params["dates"]
+      assert_equal "Desc\n\n#{notice}", params["details"]
+
+      ics = Icalendar::Calendar.parse(event_to_ics(event)).first.events.first
+      assert_equal DateTime.new(2027, 1, 1, 0, 15), ics.dtend.value
+      assert_equal params["details"], ics.description.to_s
     end
   end
 
-  def test_event_to_ics_with_start_time_no_end_time
-    event_no_end = {
-      "_name" => "Event No End",
-      "start_date" => "01/12/2025",
-      "start_time" => "10:00",
-      "end_date" => "",
-      "end_time" => "",
-      "description" => "Event with no end time",
-      "location" => "location"
-    }
-
-    ics = event_to_ics(event_no_end)
-    assert_includes ics, "BEGIN:VEVENT"
-    assert_includes ics, "SUMMARY:Event No End"
-    assert_includes ics, "DTSTART:20251201T100000"
-    assert_includes ics, "DTEND:20251201T235900"
-    # Should contain times, not VALUE=DATE format since it's not a full-day event
-    refute_includes ics, "VALUE=DATE"
+  def test_ics_data_uri_preserves_literal_plus_and_spaces
+    event = @event.merge("location" => "Praça + Jardim")
+    uri = event_ics_data_uri(event)
+    prefix = "data:text/calendar;charset=utf-8,"
+    assert uri.start_with?(prefix)
+    ics = URI::DEFAULT_PARSER.unescape(uri.delete_prefix(prefix))
+    parsed = Icalendar::Calendar.parse(ics).first.events.first
+    assert_equal "Praça + Jardim", parsed.location
   end
 
   def test_google_calendar_url_no_start_time_returns_empty

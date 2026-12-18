@@ -115,18 +115,58 @@ layout: default
   {% endif %}
 
   <div class="bg-purple-50 p-6 rounded-xl shadow-md mb-6">
+    {% assign notice = page | calendar_notice %}
     <h2 class="event-details-section-title">
       <span class="text-3xl mr-3">🗓️</span>
       Adicionar ao Calendário
+      {%- if notice -%}
+      <button type="button" aria-label="Duração no calendário" popovertarget="calendar-notice"
+              class="hidden supports-[selector(:popover-open)]:inline-flex align-middle items-center justify-center size-10 -mt-2 -mr-2 -mb-1.5 rounded-full cursor-pointer text-[#575274] hover:bg-violet-100 hover:text-violet-800 focus-visible:bg-violet-100 focus-visible:text-violet-800 focus-visible:outline-2 focus-visible:outline-violet-700">
+        <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M12 11v5m0-9v.3"/>
+        </svg>
+      </button>
+      {% endif %}
     </h2>
     <div class="flex flex-col sm:flex-row gap-3">
-      <a href="{{ page | google_calendar_url }}" target="_blank" rel="noopener noreferrer" class="flex items-center justify-center flex-1 navigation-button">
+      {% assign google_calendar_link = page | google_calendar_url %}
+      {% if google_calendar_link != "" %}
+      <a href="{{ google_calendar_link | escape }}" target="_blank" rel="noopener noreferrer" class="flex items-center justify-center flex-1 navigation-button">
         Google Calendar
       </a>
-      <a href="data:text/calendar;charset=utf-8,{{ page | event_to_ics | url_encode }}" download="{{ page._name | slugify }}.ics" class="flex items-center justify-center flex-1 navigation-button">
+      {% endif %}
+      <a href="{{ page | event_ics_data_uri }}" download="{{ page._name | slugify }}.ics" class="flex items-center justify-center flex-1 navigation-button">
         Apple Calendar
       </a>
     </div>
+    {% if notice %}
+    <p id="calendar-notice" popover class="inset-auto m-0 w-full max-w-[min(286px,100vw-32px)] px-4 py-3 text-sm rounded-xl shadow-[0_6px_18px_#24174226] bg-white text-[#28213e] border border-violet-200">{{ notice | escape }}</p>
+    <script>
+      const calendarNotice = document.getElementById('calendar-notice');
+      const calendarInfo = document.querySelector('[popovertarget="calendar-notice"]');
+
+      function positionCalendarNotice() {
+        const button = calendarInfo.getBoundingClientRect();
+        const heading = calendarInfo.closest('h2').getBoundingClientRect();
+        const top = Math.min(button.top, heading.top) - calendarNotice.offsetHeight;
+        const left = Math.min(button.right + 6, window.innerWidth - 8) - calendarNotice.offsetWidth;
+        calendarNotice.style.left = Math.max(8, left) + 'px';
+        calendarNotice.style.top = (top >= 8 ? top : calendarNotice.parentElement.getBoundingClientRect().bottom) + 'px';
+      }
+
+      calendarNotice.addEventListener('toggle', event => {
+        if (event.newState === 'open') {
+          positionCalendarNotice();
+          window.addEventListener('scroll', positionCalendarNotice);
+          window.addEventListener('resize', positionCalendarNotice);
+        } else {
+          window.removeEventListener('scroll', positionCalendarNotice);
+          window.removeEventListener('resize', positionCalendarNotice);
+        }
+      });
+    </script>
+    {% endif %}
   </div>
 
   <!-- Sharing Section -->
