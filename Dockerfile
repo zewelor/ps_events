@@ -44,7 +44,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 Check-Valid-Until: no
 SOURCES
 apt-get update -o APT::Update::Error-Mode=any
-if ! apt-get --simulate install --no-install-recommends build-essential >/dev/null; then
+if ! apt-get --simulate install -y --no-install-recommends build-essential >/dev/null; then
     echo "Check DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT against the Ruby base digest. Advance the snapshot if libc6-dev is older than libc6." >&2
     apt-cache policy libc6 libc6-dev >&2
     exit 1
