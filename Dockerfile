@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 ARG SOURCE_DATE_EPOCH=0
 
-FROM ghcr.io/zewelor/ruby:4.0.10-slim@sha256:2a0cb7652c03944d0f54ec9c43d4c7ee00b418d696618a177caad5d4a160c692 AS base
+FROM ghcr.io/zewelor/ruby:4.0.10-slim@sha256:c0beb11df6b3986709f98e01145d3a310b8a50a129a90282b49c1e227d738a2a AS base
 
 WORKDIR /app
 
