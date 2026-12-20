@@ -8,8 +8,6 @@ WORKDIR /app
 ARG SOURCE_DATE_EPOCH
 ARG DEV_PACKAGES="build-essential git libyaml-dev openssh-client curl jq file xz-utils"
 ARG WATCHEXEC_VERSION="2.4.3"
-# Advance with the Ruby digest when the snapshot lacks matching development headers.
-ARG DEBIAN_SNAPSHOT=20261219T120000Z
 
 # We mount whole . dir into app, so vendor/bundle would get overwritten
 ENV BUNDLE_PATH=/bundle \
@@ -23,32 +21,11 @@ RUN groupadd --gid 1000 app && \
     useradd --uid 1000 --gid app --create-home app && \
     chown app:app /app
 
-# Install runtime tools and verify the snapshot can support native gem builds.
-# hadolint ignore=SC2086,DL3008
+# Use the image's Debian repositories for runtime and build dependencies.
+# hadolint ignore=DL3008
 RUN <<EOF
 set -eu
-. /etc/os-release
-cat > /etc/apt/sources.list.d/debian.sources <<SOURCES
-Types: deb
-URIs: https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}/
-Suites: ${VERSION_CODENAME} ${VERSION_CODENAME}-updates
-Components: main
-Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
-Check-Valid-Until: no
-
-Types: deb
-URIs: https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}/
-Suites: ${VERSION_CODENAME}-security
-Components: main
-Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
-Check-Valid-Until: no
-SOURCES
 apt-get update -o APT::Update::Error-Mode=any
-if ! apt-get --simulate install -y --no-install-recommends build-essential >/dev/null; then
-    echo "Check DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT against the Ruby base digest. Advance the snapshot if libc6-dev is older than libc6." >&2
-    apt-cache policy libc6 libc6-dev >&2
-    exit 1
-fi
 apt-get install -y --no-install-recommends imagemagick catatonit libjemalloc2
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
