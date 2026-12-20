@@ -1,15 +1,15 @@
 # syntax=docker/dockerfile:1
 ARG SOURCE_DATE_EPOCH=0
 
-FROM ghcr.io/zewelor/ruby:4.0.10-slim@sha256:c0beb11df6b3986709f98e01145d3a310b8a50a129a90282b49c1e227d738a2a AS base
+FROM ruby:4.0.10-slim-trixie@sha256:eaecebca63205af55a09292294e4d2421c20b07ae5ee7192ae6a9c3f7aff07f5 AS base
 
 WORKDIR /app
 
 ARG SOURCE_DATE_EPOCH
 ARG DEV_PACKAGES="build-essential git libyaml-dev openssh-client curl jq file xz-utils"
 ARG WATCHEXEC_VERSION="2.4.3"
-# Bump this snapshot when updating the installed Debian packages.
-ARG DEBIAN_SNAPSHOT=20261204T000000Z
+# Advance with the Ruby digest when the snapshot lacks matching development headers.
+ARG DEBIAN_SNAPSHOT=20261219T120000Z
 
 # We mount whole . dir into app, so vendor/bundle would get overwritten
 ENV BUNDLE_PATH=/bundle \
@@ -18,10 +18,12 @@ ENV BUNDLE_PATH=/bundle \
   GEM_HOME=/bundle \
   PATH="/bundle/bin:${PATH}"
 
-# The Ruby base image creates app as UID/GID 1000:1000.
 # Local rootless Compose overrides this user to access host-owned bind mounts.
+RUN groupadd --gid 1000 app && \
+    useradd --uid 1000 --gid app --create-home app && \
+    chown app:app /app
 
-# Install image tools.
+# Install runtime tools and verify the snapshot can support native gem builds.
 # hadolint ignore=SC2086,DL3008
 RUN <<EOF
 set -eu
@@ -41,14 +43,21 @@ Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 Check-Valid-Until: no
 SOURCES
-chown app:app /app
 apt-get update -o APT::Update::Error-Mode=any
-apt-get install -y --no-install-recommends imagemagick
+if ! apt-get --simulate install --no-install-recommends build-essential >/dev/null; then
+    echo "Check DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT against the Ruby base digest. Advance the snapshot if libc6-dev is older than libc6." >&2
+    apt-cache policy libc6 libc6-dev >&2
+    exit 1
+fi
+apt-get install -y --no-install-recommends imagemagick catatonit libjemalloc2
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 rm -f /var/log/apt/history.log /var/log/apt/term.log /var/log/dpkg.log \
     /var/log/alternatives.log /var/cache/ldconfig/aux-cache
 EOF
+
+ENV LD_PRELOAD=libjemalloc.so.2
+ENTRYPOINT ["/usr/bin/catatonit", "--"]
 
 FROM base AS basedev
 
