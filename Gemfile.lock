@@ -40,7 +40,7 @@ GEM
       bigdecimal
       rexml
     csv (3.3.8)
-    debug (1.13.1)
+    debug (1.13.3)
       irb (~> 1.17)
       reline (>= 0.3.8)
     diff-lcs (2.1.0)
