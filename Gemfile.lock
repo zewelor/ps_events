@@ -39,7 +39,7 @@ GEM
     crack (1.0.1)
       bigdecimal
       rexml
-    csv (3.3.8)
+    csv (3.4.0)
     debug (1.13.3)
       irb (~> 1.17)
       reline (>= 0.3.8)
